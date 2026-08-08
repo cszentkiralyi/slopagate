@@ -250,7 +250,7 @@ const Commands = [
     name: 'effort',
     hint: 'Set reasoning budget effort level',
     arguments: [{ name: 'level', possible: ['minimal', 'low', 'medium', 'high', 'xhigh'] }],
-    handler: makeConfigSetCommand('reasoning_budget', ['minimal', 'low', 'medium', 'high', 'xhigh'], v => ({ minimal: 256, low: 1024, medium: 2048, high: 4096, xhigh: 8196 }[v]))
+    handler: makeConfigSetCommand('reasoning_budget', ['minimal', 'low', 'medium', 'high', 'xhigh'], v => ({ minimal: 256, low: 512, medium: 1024, high: 2048, xhigh: 4096 }[v]))
   },
   
   {

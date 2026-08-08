@@ -399,7 +399,7 @@ class Program {
     if (effortCmd && effortCmd.arguments?.[0]) {
       effortCmd.arguments[0].current = () => {
         const budget = this.config.get('reasoning_budget');
-        const levels = { minimal: 256, low: 1024, medium: 2048, high: 4096, xhigh: 8196 };
+        const levels = { minimal: 256, low: 512, medium: 1024, high: 2048, xhigh: 4096 };
         if (typeof budget === 'number') {
           const best = Object.entries(levels).find(([_, val]) => val >= budget)?.[0];
           return best || 'minimal';
