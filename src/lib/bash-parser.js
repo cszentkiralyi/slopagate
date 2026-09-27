@@ -13,6 +13,89 @@ const KNOWN_COMPOUNDS = new Set([
 
 const SEPARATOR_PATTERN = /(&&|\|\||;|\|)/;
 
+// Matches a heredoc operator (<< or <<-) followed by an optional delimiter
+// quote. Captures the quote char (if any) and the delimiter word.
+// Matches a heredoc operator (<< or <<-) and captures: group 1 = '-' if <<-
+// (strip tabs), group 2 = full operator text, group 3 = optional quote char,
+// group 4 = delimiter word.
+const HEREDOC_OPERATOR_RE = /<<(-)?\s*(['"]?)([^\s'"\n<>]+)/;
+
+// A heredoc terminator is valid when the delimiter word is followed by
+// end-of-input, a newline, optional whitespace, or a compound-command
+// separator (&&, ||, ;, |).
+function isHeredocTerminatorEnd(str, after) {
+  let j = after;
+  if (j >= str.length) return true;
+  while (j < str.length && /\s/.test(str[j])) j++;
+  if (j >= str.length) return true;
+  const ch = str[j];
+  if (ch === '\n') return true;
+  return ch === '&' || ch === '|' || ch === ';';
+}
+
+// Replace heredoc regions (the operator through its terminator line) with
+// opaque placeholder tokens so that newlines and separators inside a heredoc
+// body do not split the command. Returns the masked string plus a map of
+// placeholder -> original heredoc text.
+function protectHeredocs(raw) {
+  const replacements = new Map();
+  let result = '';
+  let i = 0;
+
+  while (i < raw.length) {
+    const match = raw.slice(i).match(HEREDOC_OPERATOR_RE);
+    if (!match) {
+      result += raw.slice(i);
+      break;
+    }
+
+    const operatorStart = i + match.index;
+    const quoted = match[2] !== '';
+    const delimiter = match[3];
+    const stripTabs = match[1] === '-';
+    const operatorLen = match[0].length;
+    const delimLen = delimiter.length + (quoted ? 2 : 0);
+    const delimEnd = operatorStart + operatorLen;
+
+    // Find the terminator: the delimiter word at the start of a line
+    // (optionally preceded by tabs when <<- is used), followed by a newline
+    // or end of input.
+    let scan = delimEnd;
+    let terminatorEnd = -1;
+    while (scan <= raw.length) {
+      let lineScan = scan;
+      if (stripTabs) {
+        while (lineScan < raw.length && raw[lineScan] === '\t') lineScan++;
+      }
+      const isTerminator = raw.slice(lineScan, lineScan + delimLen) === delimiter;
+      const after = lineScan + delimLen;
+      if (isTerminator && isHeredocTerminatorEnd(raw, after)) {
+        terminatorEnd = after;
+        break;
+      }
+      const nl = raw.indexOf('\n', scan);
+      if (nl === -1) break;
+      scan = nl + 1;
+    }
+
+    const heredocText = terminatorEnd === -1
+      ? raw.slice(operatorStart)
+      : raw.slice(operatorStart, terminatorEnd);
+
+    const placeholder = `\u0000H${replacements.size}\u0000`;
+    replacements.set(placeholder, heredocText);
+    result += raw.slice(i, operatorStart) + placeholder;
+    i = terminatorEnd === -1 ? raw.length : terminatorEnd;
+  }
+
+  return { masked: result, replacements };
+}
+
+function restoreHeredocs(text, replacements) {
+  if (replacements.size === 0) return text;
+  return text.replace(/\u0000H(\d+)\u0000/g, (m, idx) => replacements.get(`\u0000H${idx}\u0000`) || m);
+}
+
 function splitCompound(raw) {
   const commands = [];
   let current = '';
@@ -105,6 +188,61 @@ function tokenize(command) {
       continue;
     }
 
+    // Handle heredoc operators (<< and <<-) as a single opaque token so the
+    // embedded newlines in the heredoc body do not split the token.
+    if (ch === '<' && command[i + 1] === '<') {
+      if (current) {
+        tokens.push(current);
+        current = '';
+      }
+      let j = i;
+      let stripTabs = false;
+      if (command[j + 2] === '-') {
+        stripTabs = true;
+        j += 3;
+      } else {
+        j += 2;
+      }
+      // Skip whitespace after the operator.
+      while (j < command.length && /\s/.test(command[j])) j++;
+      // Read the delimiter (optionally quoted).
+      let quote = '';
+      if (command[j] === "'" || command[j] === '"') {
+        quote = command[j];
+        j++;
+      }
+      let delimiter = '';
+      while (j < command.length && command[j] !== quote && !/\s/.test(command[j])) {
+        delimiter += command[j];
+        j++;
+      }
+      if (quote) j++; // skip closing quote
+      // Find the terminator line.
+      let end = j;
+      while (end < command.length) {
+        let lineStart = end;
+        if (stripTabs) {
+          while (lineStart < command.length && command[lineStart] === '\t') lineStart++;
+        }
+        if (command.slice(lineStart, lineStart + delimiter.length) === delimiter) {
+          const after = lineStart + delimiter.length;
+          if (isHeredocTerminatorEnd(command, after)) {
+            end = after;
+            break;
+          }
+        }
+        const nl = command.indexOf('\n', end);
+        if (nl === -1) {
+          end = command.length;
+          break;
+        }
+        end = nl + 1;
+      }
+      tokens.push(command.slice(i, end));
+      i = end;
+      continue;
+    }
+
     // Handle double quotes
     if (ch === '"' && inDollarParen === 0 && !inBacktick) {
       i++;
@@ -163,10 +301,15 @@ function classify(command, subcommand, flags, paths) {
   return { command, subcommand, flags, paths };
 }
 
+// Heredoc replacements shared across a single parse() call so placeholder
+// restoration inside parseCommand matches what protectHeredocs produced.
+let _currentHeredocs = new Map();
+
 function parseCommand(raw) {
-  const tokens = tokenize(raw);
+  const restored = restoreHeredocs(raw, _currentHeredocs);
+  const tokens = tokenize(restored);
   if (tokens.length === 0) {
-    return { raw, tokens: [], command: null, subcommand: null, flags: [], paths: [], redirects: [] };
+    return { raw: restored, tokens: [], command: null, subcommand: null, flags: [], paths: [], redirects: [] };
   }
 
   let command = tokens[0];
@@ -200,11 +343,14 @@ function parseCommand(raw) {
     }
   }
 
-  return { raw, tokens, command, subcommand, flags, paths, redirects };
+  return { raw: restored, tokens, command, subcommand, flags, paths, redirects };
 }
 
 function isRedirect(tok) {
-  return tok === '>' || tok === '>>' || tok === '<' || tok === '<<'
+  // Heredoc tokens contain newlines (e.g. "EOF\n...") and are kept as paths,
+  // so they are not treated as redirects.
+  if (tok.indexOf('\n') !== -1) return false;
+  return tok === '>' || tok === '>>' || tok === '<'
     || tok === '>&' || tok === '>>&' || tok === '<&' || tok === '<&-'
     || tok.startsWith('>&') || tok.startsWith('>>&')
     || tok.startsWith('<&') || tok.startsWith('<&-')
@@ -287,7 +433,9 @@ function parse(input) {
     return { raw: '', commands: [] };
   }
 
-  const segments = splitByNewlines(raw);
+  _currentHeredocs = protectHeredocs(raw).replacements;
+  const { masked } = protectHeredocs(raw);
+  const segments = splitByNewlines(masked);
   const compoundParts = [];
   for (const seg of segments) {
     compoundParts.push(...splitCompound(seg));

@@ -10,6 +10,44 @@ test('parses simple command', (t) => {
   assert.deepStrictEqual(result.commands[0].tokens, ['ls']);
 });
 
+test('parses heredoc with quoted delimiter', (t) => {
+  const result = parse('cat <<\'EOF\'\nhello\nworld\nEOF');
+  assert.strictEqual(result.commands.length, 1);
+  assert.strictEqual(result.commands[0].command, 'cat');
+  assert.deepStrictEqual(result.commands[0].flags, []);
+  assert.deepStrictEqual(result.commands[0].paths, ['<<\'EOF\'\nhello\nworld\nEOF']);
+});
+
+test('parses heredoc with unquoted delimiter', (t) => {
+  const result = parse('cat <<EOF\nhello\nworld\nEOF');
+  assert.strictEqual(result.commands.length, 1);
+  assert.strictEqual(result.commands[0].command, 'cat');
+  assert.deepStrictEqual(result.commands[0].flags, []);
+  assert.deepStrictEqual(result.commands[0].paths, ['<<EOF\nhello\nworld\nEOF']);
+});
+
+test('parses heredoc with - flag (strip leading tabs)', (t) => {
+  const result = parse('cat <<-\'EOF\'\n\thello\nworld\nEOF');
+  assert.strictEqual(result.commands.length, 1);
+  assert.strictEqual(result.commands[0].command, 'cat');
+  assert.deepStrictEqual(result.commands[0].flags, []);
+  assert.deepStrictEqual(result.commands[0].paths, ['<<-\'EOF\'\n\thello\nworld\nEOF']);
+});
+
+test('parses heredoc spanning multiple lines as single command', (t) => {
+  const result = parse('cat <<EOF\nline1\nline2\nline3\nEOF');
+  assert.strictEqual(result.commands.length, 1);
+  assert.strictEqual(result.commands[0].command, 'cat');
+  assert.deepStrictEqual(result.commands[0].paths, ['<<EOF\nline1\nline2\nline3\nEOF']);
+});
+
+test('handles heredoc in compound command', (t) => {
+  const result = parse('cat <<EOF\nhello\nEOF && ls');
+  assert.strictEqual(result.commands.length, 2);
+  assert.strictEqual(result.commands[0].command, 'cat');
+  assert.strictEqual(result.commands[1].command, 'ls');
+});
+
 test('parses compound commands with &&', (t) => {
   const result = parse('ls && git reset --hard HEAD');
   assert.strictEqual(result.commands.length, 2);
