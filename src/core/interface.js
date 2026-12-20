@@ -303,6 +303,24 @@ class Interface {
     return null;
   }
   
+  getUserSessionChoice(sessions) {
+    Logger.log(`Interface: received getUserSessionChoice() call`);
+    const picker = new TUI.SessionPicker({ sessions });
+    const prevFocus = this.#terminal.focused;
+    return new Promise((resolve) => {
+      picker.select = (id) => {
+        this.#terminal.removeChild(picker);
+        this.#terminal.giveFocus(prevFocus);
+        this.#terminal.draw();
+        resolve(id);
+      };
+      picker.cancel = () => picker.select(null);
+      this.#terminal.appendChild(picker);
+      this.#terminal.giveFocus(picker);
+      this.#terminal.draw();
+    });
+  }
+
   getUserChoice(message, choices) {
     Logger.log(`Interface: received getUserChoice() call`);
     const picker = new TUI.Picker({ message, choices, inactiveSymbol: ' ' });

@@ -7,6 +7,7 @@ const TextInput = require('./components/textinput.js');
 const Spinner = require('./components/spinner.js');
 const Statusline = require('./components/statusline.js');
 const Picker = require('./components/picker.js');
+const SessionPicker = require('./components/session-picker.js');
 const StructuredMessage = require('./components/structured-message.js');
 
 module.exports = {
@@ -19,5 +20,6 @@ module.exports = {
   Spinner,
   Statusline,
   Picker,
+  SessionPicker,
   StructuredMessage
 };

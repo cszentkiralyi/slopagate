@@ -283,11 +283,11 @@ const Commands = [
         return;
       }
       const lines = sessions
-        .sort((a, b) => new Date(b.modified) - new Date(a.modified))
         .map(s => {
           const created = isRecent(s.created) ? formatRelativeDate(s.created) : formatDate(s.created);
           const modified = isRecent(s.modified) ? formatRelativeDate(s.modified) : formatDate(s.modified);
-          return `  ${s.id}  created: ${created}  modified: ${modified}`;
+          const summary = s.summary ? `  ${s.summary}` : '';
+          return `  ${s.id}  modified: ${modified}${summary}`;
         })
         .join('\n');
       harness.emitCommandMessage(`${sessions.length} session(s):\n${lines}`);
@@ -296,17 +296,18 @@ const Commands = [
 
   {
     name: 'clean-sessions',
-    hint: 'Clean up old sessions [maxAge] [maxCount]',
+    hint: 'Clean up old sessions [maxCount]',
     handler: async (harness, argstr) => {
       const parts = (argstr || '').trim().split(/\s+/).filter(Boolean);
-      const maxAge = parts[0] ? parseInt(parts[0], 10) : 7;
-      const maxCount = parts[1] ? parseInt(parts[1], 10) : 20;
-      if (isNaN(maxAge) || isNaN(maxCount)) {
-        harness.emitCommandMessage('Usage: /clean-sessions [maxAge-days] [maxCount]\nDefaults: 7 days, 20 sessions');
+      const maxCount = parts[0] ? parseInt(parts[0], 10) : 20;
+      if (isNaN(maxCount) || maxCount < 0) {
+        harness.emitCommandMessage('Usage: /clean-sessions [maxCount]\nDefault: keep the 20 most recent sessions');
         return;
       }
-      harness.sessionManager.cleanup({ maxAge, maxCount });
-      harness.emitCommandMessage(`Cleaned up sessions (maxAge: ${maxAge}d, maxCount: ${maxCount}).`);
+      const before = harness.sessionManager.listSessions().length;
+      harness.sessionManager.cleanup({ maxCount });
+      const removed = before - harness.sessionManager.listSessions().length;
+      harness.emitCommandMessage(`Cleaned up sessions: kept ${maxCount}, removed ${removed}.`);
     }
   },
 

@@ -55,6 +55,62 @@ class Program {
     return { id, messages };
   }
 
+  /**
+   * Interactive picker for `--resume` with no id. Runs before the TUI exists,
+   * so it uses a tiny standalone terminal loop instead of Interface/Picker.
+   * @returns {Promise<string|null>} chosen session id, or null on cancel
+   */
+  static async pickResumeSession() {
+    const SessionManager = require('../lib/session-manager.js');
+    const SessionPicker = require('../lib/components/session-picker.js');
+    const sessions = new SessionManager().listSessions();
+    if (!sessions.length) {
+      console.log('No saved sessions to resume; starting fresh.');
+      return null;
+    }
+
+    let active = 0;
+    process.stdout.write('\x1b[?25h'); // ensure cursor is visible
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    return new Promise((resolve) => {
+      const draw = () => {
+        const width = process.stdout.columns || 80;
+        const rows = sessions.map((s, i) => SessionPicker.lineFor(s, i === active, width - 2));
+        process.stdout.write(
+          '\x1b[2J\x1b[H' + ANSI.bold('Resume a session:') + '\n' +
+          rows.join('\n') + '\n' +
+          ANSI.dim('  ↑/↓ select · enter resume · esc cancel')
+        );
+      };
+      const key = (buf) => {
+        const k = buf.toString();
+        let done = false;
+        if (k === '\r' || k === '\n' || k.charCodeAt(0) === 13) {
+          done = true;
+          resolve(sessions[active].id);
+        } else if (k === '\x1B[A') { // up
+          active = Math.max(0, active - 1);
+        } else if (k === '\x1B[B') { // down
+          active = Math.min(sessions.length - 1, active + 1);
+        } else if (k === '\x1B' || k === '\x03') { // esc / ^C cancel
+          done = true;
+          resolve(null);
+        }
+        if (done) {
+          process.stdin.setRawMode(false);
+          process.stdin.pause();
+          process.stdin.removeListener('data', key);
+          process.stdout.write('\x1b[?25h\n');
+        } else {
+          draw();
+        }
+      };
+      process.stdin.on('data', key);
+      draw();
+    });
+  }
+
   #currentMessageId = null;
   #modelTurnSpinner = null;
   #commandSpinner = null;
@@ -316,7 +372,7 @@ class Program {
       userScopes
     });
     // Auto-clean old sessions on startup
-    this.harness.sessionManager.cleanup({ maxAge: 7, maxCount: 20 });
+    this.harness.sessionManager.cleanup({ maxCount: 20 });
     this.#aggregator = new MessageAggregator(this.interface);
 
     // Render last 5 turns if we resumed a session
