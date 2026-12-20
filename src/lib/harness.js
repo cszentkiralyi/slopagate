@@ -779,7 +779,8 @@ class Harness {
     this.#logTurnStats();
     if (response.aborted) {
       const elapsed = formatMs(response.duration);
-      Events.emit('model:content', { done: true, content: ANSI.fg(`Interrupted after ${elapsed}`, 160) });
+      const timeStr = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      Events.emit('model:content', { done: true, content: ANSI.fg(`Interrupted after ${elapsed} · ${timeStr}`, 160) });
       return;
     }
   }

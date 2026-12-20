@@ -700,7 +700,8 @@ class Program {
         const elapsed = Date.now() - this.#turn_start;
         const elapsedStr = formatMs(elapsed);
         let msg = this.#currentSpinnerPhrase.past;
-        this.interface.addMessage({ role: 'tool', content: ANSI.fg(`${msg} for ${elapsedStr}`, 248) });
+        const timeStr = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        this.interface.addMessage({ role: 'tool', content: ANSI.fg(`${msg} for ${elapsedStr} · ${timeStr}`, 248) });
         this.interface.statusline.hide(this.#modelTurnSpinner);
         this.#modelTurnSpinner = null;
         this.#currentSpinnerPhrase = null;
