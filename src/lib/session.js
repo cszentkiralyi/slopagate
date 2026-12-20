@@ -9,12 +9,21 @@ class Session {
   #tempdir = null;
   #masterContext = null;
   #promptDoc;
+  #loadedCount = 0;
+  #baselineFingerprint = null;
 
   tools;
 
   get context() { return this.#masterContext; }
   get id() { return this.#id; }
   get tempdir() { return this.#tempdir?.path; }
+  /** How many messages this session was constructed with (i.e. loaded from
+   *  disk on resume). Messages beyond this count are new this run. */
+  get loadedMessageCount() { return this.#loadedCount; }
+  /** Fingerprint of the messages this session started from, used by
+   *  SessionManager.saveSession to skip no-op saves (resume, quit).
+   *  Snapshotted at construction, before any new messages are added. */
+  get baselineFingerprint() { return this.#baselineFingerprint; }
 
   constructor(props) {
     this.#id = props.id || ID();
@@ -38,7 +47,9 @@ class Session {
 
     if (props.messages && props.messages.length) {
       this.#masterContext.add(...props.messages);
+      this.#loadedCount = this.#masterContext.messages.length;
     }
+    this.#baselineFingerprint = this.#masterContext.fingerprint();
   }
 
   async ensureTempDir() {

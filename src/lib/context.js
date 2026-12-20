@@ -127,6 +127,17 @@ class Context {
     }
     return h;
   }
+
+  /**
+   * A stable fingerprint of the message list, used to detect whether a
+   * session actually changed since it was last saved. Strips fields that
+   * are computed at load time (tokenCount) or irrelevant to persistence
+   * (ephemeral, which saveSession filters out anyway) so an unchanged
+   * session fingerprints identically.
+   */
+  fingerprint() {
+    return JSON.stringify(this.messages.map(({ tokenCount, ephemeral, ...rest }) => rest));
+  }
   
   constructor(options = {}) {
     this.config = options.config || new Config();

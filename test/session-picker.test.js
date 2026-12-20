@@ -213,6 +213,53 @@ test('repairIndex leaves a clean index untouched', () => withTempIndex((index) =
   assert.equal(new SessionManager().repairIndex(), false);
 }));
 
+// --- Save only when the session actually changed ---
+const Session = require('../src/lib/session.js');
+const sessionLike = (id, messages, loadedCount = 0) =>
+  new Session({ id, messages, loadedMessageCount: loadedCount });
+
+test('saveSession skips a resumed session with no new messages', () => withTempIndex(() => {
+  const sm = new SessionManager();
+  const msgs = [{ role: 'user', content: 'old question' }, { role: 'model', content: 'old answer' }];
+  sm.saveSession(sessionLike('a', msgs));
+  const before = fs.readFileSync(path.join(SessionManager.HISTORY_DIR, 'a.jsonl'), 'utf-8');
+  const entryBefore = sm.listSessions().find(e => e.id === 'a');
+
+  // Resume: same messages loaded, nothing new, quit without chatting
+  const resumed = sessionLike('a', msgs.map(m => ({ ...m })), msgs.length);
+  sm.saveSession(resumed);
+  const after = fs.readFileSync(path.join(SessionManager.HISTORY_DIR, 'a.jsonl'), 'utf-8');
+  assert.equal(after, before); // transcript untouched
+  assert.equal(sm.listSessions().find(e => e.id === 'a').modified, entryBefore.modified);
+}));
+
+test('resume in a fresh process still skips an unchanged save', () => withTempIndex(() => {
+  const msgs = [{ role: 'user', content: 'q' }, { role: 'model', content: 'a' }];
+  new SessionManager().saveSession(sessionLike('a', msgs));
+  const entry = fs.readFileSync(path.join(SessionManager.HISTORY_DIR, 'a.jsonl'), 'utf-8');
+  const modifiedBefore = new SessionManager().listSessions().find(e => e.id === 'a').modified;
+
+  // Simulate `--resume` in a new process: fresh SessionManager (empty
+  // instance state), real Session constructed with loaded messages,
+  // quit with no new messages.
+  const Session = require('../src/lib/session.js');
+  const session = new Session({ messages: new SessionManager().readSession('a') });
+  new SessionManager().saveSession(session);
+
+  assert.equal(fs.readFileSync(path.join(SessionManager.HISTORY_DIR, 'a.jsonl'), 'utf-8'), entry);
+  assert.equal(new SessionManager().listSessions().find(e => e.id === 'a').modified, modifiedBefore);
+}));
+
+test('saveSession still writes when new messages arrive', () => withTempIndex(() => {
+  const sm = new SessionManager();
+  const msgs = [{ role: 'user', content: 'old' }];
+  sm.saveSession(sessionLike('a', msgs));
+  const resumed = sessionLike('a', msgs.map(m => ({ ...m })), msgs.length);
+  resumed.context.add({ role: 'user', content: 'new' });
+  sm.saveSession(resumed);
+  assert.equal(sm.listSessions().find(e => e.id === 'a').messageCount, 2);
+}));
+
 test('saveSession skips empty sessions entirely', () => withTempIndex(() => {
   const sm = new SessionManager();
   sm.saveSession({ id: 'a', context: { messages: [] } });

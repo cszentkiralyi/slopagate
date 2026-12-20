@@ -260,6 +260,43 @@ class SessionManager {
   #savedSessions = new Set();
 
   /**
+   * Has this session gained anything worth writing since its last save?
+   * Compares the current message list against a baseline recorded either
+   * from the session itself (messages loaded on resume) or from a previous
+   * save. The baseline is persisted in the index so a fresh process
+   * (resume, quit, resume again) still sees "unchanged" without touching
+   * the transcript or the `modified` stamp.
+   */
+  #hasChanged(session, nonEphemeral) {
+    const fingerprint =
+      typeof session.context.fingerprint === 'function'
+        ? session.context.fingerprint()
+        : null;
+
+    // A baseline only exists once the session has been saved at least once
+    // (index entry) or was resumed from a transcript. A brand-new session
+    // is always a change — its first save must land.
+    const filePath = path.join(SessionManager.HISTORY_DIR, `${session.id}.jsonl`);
+    const hasTranscript = fs.existsSync(filePath);
+    if (!hasTranscript) return true;
+
+    // Preferred baseline: what the session started from (messages loaded on
+    // resume), recorded as `fingerprint` in the index entry. Cheap compare.
+    // Only trusted when it isn't just the snapshot of this session's own
+    // (possibly empty) starting context with nothing on disk to compare.
+    const baseFingerprint = session.baselineFingerprint ?? null;
+    if (fingerprint != null && baseFingerprint != null) {
+      return baseFingerprint !== fingerprint;
+    }
+
+    // Fallback baseline: compare against the transcript on disk. Covers
+    // sessions resumed without a recorded baseline (e.g. from an older
+    // build) and contexts without fingerprint().
+    const onDisk = fs.readFileSync(filePath, 'utf-8').trim().split('\n').filter(Boolean);
+    return JSON.stringify(nonEphemeral) !== JSON.stringify(onDisk);
+  }
+
+  /**
    * Save a session to disk.
    * @param {Session} session - The session to save
    * @param {Array} [extra] - Extra records to append (e.g. a hidden todo
@@ -269,6 +306,11 @@ class SessionManager {
     // Never persist empty sessions; there is nothing worth resuming.
     const nonEphemeral = session.context.messages.filter(m => !m.ephemeral);
     if (!nonEphemeral.length) return;
+
+    // Nothing changed since the last save (e.g. resumed, read the history,
+    // quit without any new messages): don't rewrite the transcript or bump
+    // `modified` — the session wasn't actually modified.
+    if (!extra && !this.#hasChanged(session, nonEphemeral)) return;
 
     // Ensure history directory exists
     fs.mkdirSync(SessionManager.HISTORY_DIR, { recursive: true });
@@ -301,7 +343,14 @@ class SessionManager {
       this.#updateIndex(indexEntry, now);
     } else {
       // `created` only applies to a fresh record; updates must preserve it.
-      this.#appendIndex({ ...indexEntry, created: now });
+      // `fingerprint` is the baseline for "did anything change since load":
+      // it is written once and never touched again, so resume-without-changes
+      // can skip the write even from a fresh process.
+      const baseFingerprint =
+        typeof session.context.fingerprint === 'function'
+          ? session.context.fingerprint()
+          : null;
+      this.#appendIndex({ ...indexEntry, created: now, ...(baseFingerprint && { fingerprint: baseFingerprint }) });
       this.#savedSessions.add(session.id);
     }
   }
