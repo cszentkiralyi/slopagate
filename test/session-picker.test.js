@@ -58,6 +58,105 @@ test('lineFor prefers user-assigned name over summary', () => {
   assert.doesNotMatch(SessionPicker.lineFor(s, false, 80), /s1/);
 });
 
+// --- key handling: enter picks, esc cancels, ^C exits ---
+
+const mkPicker = (props = {}) => {
+  const sessions = [fake(1), fake(2)];
+  return new SessionPicker({ sessions, select() {}, cancel() {}, ...props });
+};
+
+test('^C calls exit(), not cancel or select', async () => {
+  const calls = [];
+  const picker = mkPicker({
+    select: () => calls.push('select'),
+    cancel: () => calls.push('cancel'),
+    exit: () => calls.push('exit')
+  });
+  await picker.key('\x03');
+  assert.deepEqual(calls, ['exit']);
+});
+
+test('^C falls back to cancel when no exit handler is set', async () => {
+  const calls = [];
+  const picker = mkPicker({ cancel: () => calls.push('cancel') });
+  await picker.key('\x03');
+  assert.deepEqual(calls, ['cancel']);
+});
+
+test('esc calls cancel, enter picks the active session', async () => {
+  const calls = [];
+  const picker = mkPicker({
+    select: (id) => calls.push(['select', id]),
+    cancel: () => calls.push(['cancel'])
+  });
+  await picker.key('\x1B');            // esc
+  await picker.key('\x1B[B');          // down -> id2
+  await picker.key(13);                // enter
+  assert.deepEqual(calls, [['cancel'], ['select', 'id2']]);
+});
+
+test('hint line advertises both esc and ^C', () => {
+  const ANSI = require('../src/lib/ansi.js');
+  const picker = mkPicker();
+  picker.render(80);
+  const flat = ANSI.stripANSIRegex();
+  const text = picker.render(80).lines.join('\n').replace(flat, '');
+  assert.match(text, /esc cancel/);
+  assert.match(text, /\^C quit/);
+});
+
+test('^C from the standalone picker exits the process cleanly', async () => {
+  // The picker only arms itself when sessions exist, so the child process
+  // seeds its own temp session store. stdin is a pipe, so raw mode is
+  // shimmed away; ^C must resolve Program.EXIT and never fall through to
+  // the TUI.
+  const { spawn } = require('node:child_process');
+  const os = require('node:os');
+  const p = require('node:path');
+  const f = require('node:fs');
+  const root = p.join(__dirname, '..');
+  const tmp = f.mkdtempSync(p.join(os.tmpdir(), 'slop-exit-'));
+  const CHILD_SCRIPT = `
+      const path = require('node:path');
+      process.stdin.setRawMode = () => {};
+      global.__keys = [];
+      process.stdin.on('data', d => global.__keys.push(d.toString()));
+      const origWrite = process.stdout.write.bind(process.stdout);
+      const cursorRe = new RegExp(String.fromCharCode(27) + '\\\\[\\\\?25[hl]', 'g');
+      process.stdout.write = (chunk, ...rest) =>
+        origWrite(String(chunk).replace(cursorRe, ''), ...rest);
+      const Program = require(path.join(${JSON.stringify(root)}, 'src', 'core', 'program.js'));
+      const SessionManager = require(path.join(${JSON.stringify(root)}, 'src', 'lib', 'session-manager.js'));
+      SessionManager.HISTORY_INDEX = path.join(${JSON.stringify(tmp)}, 'history.jsonl');
+      SessionManager.HISTORY_DIR = path.join(${JSON.stringify(tmp)}, 'history');
+      require('node:fs').mkdirSync(SessionManager.HISTORY_DIR, { recursive: true });
+      new SessionManager().saveSession({ id: 'a', context: { messages: [{ role: 'user', content: 'hi' }] } });
+      (async () => {
+        const picked = await Program.pickResumeSession();
+        // The real entry point hands the result to the Program constructor;
+        // stop here so the test never boots the full TUI.
+        if (picked !== Program.EXIT) throw new Error('expected the EXIT sentinel, got ' + String(picked));
+        console.log('EXIT sentinel received');
+      })();
+    `;
+  // spawn, not execFileSync: the ^C must arrive while the child is alive.
+  const out = await new Promise((resolve) => {
+    const child = spawn('node', ['-e', CHILD_SCRIPT], { env: process.env });
+    let buf = '';
+    child.stdout.on('data', d => buf += d);
+    child.stderr.on('data', d => buf += d);
+    child.on('close', () => resolve(buf));
+    setTimeout(() => child.stdin.write('\x03'), 200);
+    setTimeout(() => child.kill(), 4000); // safety net
+  });
+  try {
+    assert.match(out, /EXIT sentinel received/);
+    assert.doesNotMatch(out, /Error/);
+  } finally {
+    f.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 // --- nameSession: uses a temp index file, restored afterwards ---
 const fs = require('node:fs');
 const os = require('node:os');

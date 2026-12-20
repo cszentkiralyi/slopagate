@@ -57,6 +57,15 @@ const { MessageAggregator } = require('../lib/aggregator.js');
 
 class Program {
   /**
+   * Sentinel resumeId meaning "the user quit the resume picker with ^C".
+   * The constructor turns it into a clean exit.
+   * The string form is recognized too, for callers that can't reference
+   * Program without a circular require (e.g. interface.js).
+   */
+  static EXIT = Symbol('exit');
+  static EXIT_STRING = '__exit__';
+
+  /**
    * Resume a session from disk. Returns { id, messages } or null.
    * @param {string} id
    * @returns {{ id: string, messages: any[] } | null}
@@ -100,7 +109,7 @@ class Program {
         const frame =
           ANSI.bold('Resume a session:') + '\n' +
           rows.join('\n') + '\n' +
-          ANSI.dim('  ↑/↓ select · enter resume · esc cancel');
+          ANSI.dim('  ↑/↓ select · enter resume · esc cancel · ^C quit');
         const up = sessions.length + 1;
         process.stdout.write(
           (drew ? ANSI.cursorUp(up) : '') + frame + ANSI.eraseDown()
@@ -125,9 +134,12 @@ class Program {
           active = Math.max(0, active - 1);
         } else if (k === '\x1B[B') { // down
           active = Math.min(sessions.length - 1, active + 1);
-        } else if (k === '\x1B' || k === '\x03') { // esc / ^C cancel
+        } else if (k === '\x1B') { // esc: start a new session
           done = true;
           resolve(null);
+        } else if (k === '\x03') { // ^C: quit entirely
+          done = true;
+          resolve(Program.EXIT);
         }
         if (done) {
           process.stdin.removeListener('data', key);
@@ -198,6 +210,14 @@ class Program {
 
   constructor({ banner, session, resumeId }) {
     // If resumeId provided, load session from disk
+    if (resumeId === Program.EXIT || resumeId === Program.EXIT_STRING) {
+      // The user hit ^C in the resume picker. Shut down without starting a
+      // session. The picker runs before the Interface exists, so the only
+      // teardown needed is restoring cooked mode for this TTY.
+      console.log('Cancelled.');
+      if (process.stdin.isTTY) process.stdin.setRawMode(false);
+      process.exit(0);
+    }
     if (resumeId) {
       this.session = Program.resumeSession(resumeId);
     } else {

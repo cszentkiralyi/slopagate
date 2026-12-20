@@ -10,8 +10,10 @@ const Component = require('./component.js');
  * handful of short choices and needs no paging, while a session list can
  * outgrow the terminal and has to scroll a window around #active.
  *
- * Expected props: sessions, message, select(id), cancel()
+ * Expected props: sessions, message, select(id), cancel(), exit()
  *   sessions - [{ id, summary, messageCount, modified }]
+ *   cancel() - Escape: start a new session
+ *   exit()   - ^C: quit the app entirely (defaults to cancel when unset)
  *
  * The pure display math lives in statics so it can be tested without a TTY.
  */
@@ -122,7 +124,7 @@ class SessionPicker extends Component {
       }
     }
 
-    lines.push(ANSI.dim('  ↑/↓ select · enter resume · esc cancel'));
+    lines.push(ANSI.dim('  ↑/↓ select · enter resume · esc cancel · ^C quit'));
     this.#text.content = lines.join('\n');
   }
 
@@ -142,6 +144,11 @@ class SessionPicker extends Component {
       if (this.#active > 0) { this.#active--; update = true; }
     } else if (k === TextInput.KEYS.DOWN) {
       if (this.#active < this.sessions.length - 1) { this.#active++; update = true; }
+    } else if (k === TextInput.KEYS.CTRL_C) {
+      // ^C quits entirely, distinct from Escape's "start a new session".
+      if (typeof this.exit === 'function') this.exit();
+      else if (typeof this.cancel === 'function') this.cancel();
+      return;
     } else if (k === TextInput.KEYS.ESC) {
       if (typeof this.cancel === 'function') this.cancel();
       else this.select(null);

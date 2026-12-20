@@ -315,6 +315,10 @@ class Interface {
         resolve(id);
       };
       picker.cancel = () => picker.select(null);
+      // ^C quits the app entirely: resolve the same sentinel the standalone
+      // picker uses (can't require Program here — circular — so the string
+      // form, which the Program constructor also recognizes).
+      picker.exit = () => picker.select('__exit__');
       this.#terminal.appendChild(picker);
       this.#terminal.giveFocus(picker);
       this.#terminal.draw();
