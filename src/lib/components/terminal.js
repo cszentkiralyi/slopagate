@@ -29,7 +29,7 @@ class Terminal extends Container {
 
     console.log(ANSI.hideCursor());
 
-    process.stdin.on('data', async (k) => await this.key(k));
+    process.stdin.on('data', async (k) => { await this.key(k); });
     process.stdin.on('resize', () => this.draw());
   }
 

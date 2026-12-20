@@ -47,10 +47,12 @@ class Program {
    * @returns {{ id: string, messages: any[] } | null}
    */
   static resumeSession(id) {
+    console.error('DBG: resumeSession id=', JSON.stringify(id));
     if (!id) return null;
     const SessionManager = require('../lib/session-manager.js');
     const sm = new SessionManager();
     const messages = sm.readSession(id);
+    console.error('DBG: readSession ->', messages ? messages.length + ' messages' : messages);
     if (!messages || messages.length === 0) return null;
     return { id, messages };
   }
@@ -98,9 +100,11 @@ class Program {
           resolve(null);
         }
         if (done) {
-          process.stdin.setRawMode(false);
-          process.stdin.pause();
           process.stdin.removeListener('data', key);
+          // Leave the stream resumed: a paused TTY stdin does not keep the
+          // event loop alive, and the TUI that follows re-arms raw mode
+          // itself. Pausing here would let the process exit instantly.
+          process.stdin.resume();
           process.stdout.write('\x1b[?25h\n');
         } else {
           draw();
@@ -698,6 +702,7 @@ class Program {
   }
   
   async dispose() {
+    console.error('DBGX dispose called');
     this.timers.stop('afk');
     this.harness.sessionManager.saveSession(this.harness.session);
     await this.harness.dispose();
