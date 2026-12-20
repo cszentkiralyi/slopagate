@@ -5,6 +5,8 @@ class SessionManager {
   static HISTORY_INDEX = path.join(process.env.HOME, '.slopagate', 'history.jsonl');
   static HISTORY_DIR = path.join(process.env.HOME, '.slopagate', 'history');
 
+
+
   // --- Index ---
 
   static SUMMARY_LENGTH = 80;
@@ -17,6 +19,9 @@ class SessionManager {
     if (!fs.existsSync(SessionManager.HISTORY_INDEX)) {
       return [];
     }
+
+    // Repair silently on load so the user never has to think about this.
+    this.repairIndex();
 
     const lines = fs.readFileSync(SessionManager.HISTORY_INDEX, 'utf-8').trim().split('\n');
     return lines
@@ -89,6 +94,167 @@ class SessionManager {
     fs.writeFileSync(SessionManager.HISTORY_INDEX, updated.join('\n') + '\n');
   }
 
+  // --- Repair ---
+
+  /**
+   * Merge duplicate index entries for one session into a single record.
+   * Keeps the earliest `created`, the latest `modified`/summary, and lets a
+   * user-assigned `name` from any copy win.
+   * @param {Object[]} dupes - entries sharing an id, any order
+   */
+  static mergeEntries(dupes) {
+    const merged = { ...dupes[0] };
+    for (const entry of dupes) {
+      for (const [key, value] of Object.entries(entry)) {
+        if (key === 'id' || value === undefined || value === null) continue;
+        if (key === 'created') {
+          if (merged.created === undefined || value < merged.created) merged.created = value;
+        } else if (key === 'modified') {
+          if (merged.modified === undefined || value > merged.modified) merged.modified = value;
+        } else if (key === 'messageCount') {
+          merged.messageCount = Math.max(merged.messageCount ?? 0, value);
+        } else {
+          // name, summary, anything else: any present value beats absent
+          if (merged[key] === undefined) merged[key] = value;
+        }
+      }
+    }
+    return merged;
+  }
+
+  /**
+   * Read a JSONL file, dropping blank and unparseable lines.
+   * @param {string} filePath
+   * @returns {any[]}
+   */
+  static readJsonl(filePath) {
+    const lines = fs.readFileSync(filePath, 'utf-8').trim().split('\n');
+    const records = [];
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try {
+        records.push(JSON.parse(line));
+      } catch { /* drop corrupted lines */ }
+    }
+    return records;
+  }
+
+  /**
+   * Parse a transcript message file into plain messages, or return null when
+   * the file is unreadable or contains no usable messages.
+   * Handles both current JSONL transcripts and the legacy single-document
+   * JSON format.
+   * @param {string} filePath
+   * @returns {{role: string, content: any}[]|null}
+   */
+  static parseTranscriptFile(filePath) {
+    let messages;
+    if (filePath.endsWith('.jsonl')) {
+      messages = SessionManager.readJsonl(filePath);
+    } else if (filePath.endsWith('.json')) {
+      try {
+        const doc = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+        messages = Array.isArray(doc?.history) ? doc.history : null;
+      } catch {
+        messages = null;
+      }
+    } else {
+      messages = null;
+    }
+    if (!Array.isArray(messages)) return null;
+    messages = messages.filter(m => m && typeof m.role === 'string');
+    return messages.length ? messages : null;
+  }
+
+  /**
+   * Validate and repair the session index against what is actually on disk.
+   * Runs silently as part of listSessions():
+   *  - duplicate entries are merged (see mergeEntries)
+   *  - missing summary/messageCount are backfilled from the transcript
+   *  - unparseable index lines are dropped
+   *  - entries with no transcript file are dropped
+   *  - empty sessions (no usable messages) are dropped, index and file
+   *  - transcript files missing from the index are re-added, using the
+   *    file's creation date (falling back to modified date) as `created`
+   * @returns {boolean} whether the index file was rewritten
+   */
+  repairIndex() {
+    if (!fs.existsSync(SessionManager.HISTORY_INDEX)) return false;
+
+    const entries = SessionManager.readJsonl(SessionManager.HISTORY_INDEX)
+      .filter(entry => entry && typeof entry.id === 'string' && entry.id);
+
+    // Merge duplicates by id
+    const byId = new Map();
+    for (const entry of entries) {
+      if (!byId.has(entry.id)) {
+        byId.set(entry.id, entry);
+      } else {
+        byId.set(entry.id, SessionManager.mergeEntries([byId.get(entry.id), entry]));
+      }
+    }
+
+    const now = new Date().toISOString();
+    const kept = new Map();
+    for (const entry of byId.values()) {
+      const filePath = path.join(SessionManager.HISTORY_DIR, `${entry.id}.jsonl`);
+      if (!fs.existsSync(filePath)) continue; // no transcript: drop entry
+
+      const messages = SessionManager.parseTranscriptFile(filePath);
+      if (!messages) {
+        // Corrupt or empty transcript: drop the entry and the unusable file
+        fs.unlinkSync(filePath);
+        continue;
+      }
+
+      const { summary, messageCount } = SessionManager.summarize(messages);
+      if (!entry.summary) entry.summary = summary;
+      if (entry.messageCount === undefined) entry.messageCount = messageCount;
+      if (!entry.modified) entry.modified = now;
+      if (!entry.created) entry.created = entry.modified;
+      kept.set(entry.id, entry);
+    }
+
+    // Re-index transcript files the index doesn't know about
+    if (fs.existsSync(SessionManager.HISTORY_DIR)) {
+      for (const name of fs.readdirSync(SessionManager.HISTORY_DIR)) {
+        if (!name.endsWith('.jsonl')) continue; // only current format is re-indexed
+        const id = name.slice(0, -'.jsonl'.length);
+        if (!id || byId.has(id)) continue;
+
+        const filePath = path.join(SessionManager.HISTORY_DIR, name);
+        const messages = SessionManager.parseTranscriptFile(filePath);
+        if (!messages) {
+          // Corrupt or empty: remove the file so it can't be re-discovered
+          fs.unlinkSync(filePath);
+          continue;
+        }
+
+        const stat = fs.statSync(filePath);
+        const created = new Date(stat.birthtimeMs || stat.mtimeMs).toISOString();
+        const { summary, messageCount } = SessionManager.summarize(messages);
+        kept.set(id, {
+          id, summary, messageCount,
+          created,
+          modified: stat.mtime.toISOString()
+        });
+      }
+    }
+
+    // Rewrite only if something actually changed (kept may contain re-indexed
+    // files that are not in the original entries)
+    const changed = kept.size !== entries.length
+      || [...kept.values()].some(entry => {
+        const original = entries.find(e => e.id === entry.id);
+        return !original || JSON.stringify(original) !== JSON.stringify(entry);
+      });
+    if (!changed) return false;
+
+    const content = [...kept.values()].map(entry => JSON.stringify(entry)).join('\n');
+    fs.writeFileSync(SessionManager.HISTORY_INDEX, content ? content + '\n' : '');
+    return true;
+  }
+
   // --- Session persistence ---
 
   #savedSessions = new Set();
@@ -100,6 +266,10 @@ class SessionManager {
    *   snapshot) that are not part of the live context.
    */
   saveSession(session, extra = null) {
+    // Never persist empty sessions; there is nothing worth resuming.
+    const nonEphemeral = session.context.messages.filter(m => !m.ephemeral);
+    if (!nonEphemeral.length) return;
+
     // Ensure history directory exists
     fs.mkdirSync(SessionManager.HISTORY_DIR, { recursive: true });
 
@@ -174,10 +344,8 @@ class SessionManager {
       return [];
     }
 
-    const lines = fs.readFileSync(filePath, 'utf-8').trim().split('\n');
-    return lines
-      .filter(line => line.trim())
-      .map(line => JSON.parse(line));
+    // Tolerate corrupt lines rather than throwing mid-resume
+    return SessionManager.readJsonl(filePath);
   }
 
   /**

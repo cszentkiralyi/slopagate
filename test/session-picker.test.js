@@ -67,8 +67,10 @@ function withTempIndex(run) {
   const realIndex = SessionManager.HISTORY_INDEX;
   const realDir = SessionManager.HISTORY_DIR;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'slop-sessions-'));
+  // Mirror production layout: index and transcript dir must be distinct
   SessionManager.HISTORY_INDEX = path.join(tmp, 'history.jsonl');
-  SessionManager.HISTORY_DIR = tmp;
+  SessionManager.HISTORY_DIR = path.join(tmp, 'history');
+  fs.mkdirSync(SessionManager.HISTORY_DIR);
   try {
     return run(SessionManager.HISTORY_INDEX);
   } finally {
@@ -79,15 +81,17 @@ function withTempIndex(run) {
 }
 
 test('nameSession writes name into the index entry', () => withTempIndex((index) => {
-  fs.writeFileSync(index, JSON.stringify({ id: 'a', summary: 'auto text', modified: 'x' }) + '\n');
+  fs.writeFileSync(path.join(SessionManager.HISTORY_DIR, 'a.jsonl'), JSON.stringify({ role: 'user', content: 'auto text' }) + '\n');
+  fs.writeFileSync(index, JSON.stringify({ id: 'a', summary: 'auto text', created: 'x', modified: 'x' }) + '\n');
   new SessionManager().nameSession('a', 'Custom   Name');
-  const entries = new SessionManager().listSessions();
+  const entries = new SessionManager().listSessions(); // also validates post-repair
   assert.equal(entries[0].name, 'Custom Name'); // whitespace collapsed
   assert.equal(entries[0].summary, 'auto text'); // summary untouched
 }));
 
 test('nameSession ignores empty names and unknown ids', () => withTempIndex((index) => {
-  fs.writeFileSync(index, JSON.stringify({ id: 'a', summary: 'auto text' }) + '\n');
+  fs.writeFileSync(path.join(SessionManager.HISTORY_DIR, 'a.jsonl'), JSON.stringify({ role: 'user', content: 'auto text' }) + '\n');
+  fs.writeFileSync(index, JSON.stringify({ id: 'a', summary: 'auto text', created: 'x', modified: 'x' }) + '\n');
   const sm = new SessionManager();
   sm.nameSession('a', '   ');
   sm.nameSession('nope', 'Ghost');
@@ -107,4 +111,112 @@ test('saveSession preserves an existing name across saves', () => withTempIndex(
   const entry = entries.find(e => e.id === 'a');
   assert.equal(entry.name, 'Keep Me');
   assert.equal(entry.summary, 'hello');         // summary still refreshed
+}));
+
+// --- Index repair ---
+
+test('mergeEntries keeps earliest created and latest modified', () => {
+  const merged = SessionManager.mergeEntries([
+    { id: 'a', created: '2025-01-02', modified: '2025-01-01', messageCount: 3, summary: 'old' },
+    { id: 'a', created: '2025-01-01', modified: '2025-01-03', messageCount: 5, summary: 'new' }
+  ]);
+  assert.equal(merged.created, '2025-01-01');
+  assert.equal(merged.modified, '2025-01-03');
+  assert.equal(merged.messageCount, 5);
+  assert.equal(merged.summary, 'old'); // any present value wins over absent
+});
+
+test('mergeEntries lets a user name win over summary-only copies', () => {
+  const merged = SessionManager.mergeEntries([
+    { id: 'a', summary: 'auto', name: 'Picked' },
+    { id: 'a', summary: 'auto2' }
+  ]);
+  assert.equal(merged.name, 'Picked');
+});
+
+test('repairIndex merges duplicate entries and drops unparseable lines', () => withTempIndex((index) => {
+  const dir = SessionManager.HISTORY_DIR;
+  fs.writeFileSync(path.join(dir, 'a.jsonl'), JSON.stringify({ role: 'user', content: 'hi' }) + '\n');
+  fs.writeFileSync(index,
+    JSON.stringify({ id: 'a', created: '2025-01-02', modified: '2025-01-01', summary: 'hi', messageCount: 1 }) + '\n' +
+    'not json at all\n' +
+    JSON.stringify({ id: 'a', created: '2025-01-01', modified: '2025-01-05' }) + '\n'
+  );
+  const sm = new SessionManager();
+  const entries = sm.listSessions();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].created, '2025-01-01');
+  assert.equal(entries[0].modified, '2025-01-05');
+  assert.equal(entries[0].summary, 'hi');
+  assert.equal(entries[0].messageCount, 1);
+  assert.ok(entries[0]);
+  assert.ok(dir);
+}));
+
+test('repairIndex drops entries with no transcript file', () => withTempIndex((index) => {
+  fs.writeFileSync(index, JSON.stringify({ id: 'ghost', created: 'x', modified: 'x' }) + '\n');
+  const entries = new SessionManager().listSessions();
+  assert.deepEqual(entries, []);
+  assert.equal(fs.readFileSync(index, 'utf-8').trim(), '');
+}));
+
+
+
+test('repairIndex strips empty and corrupt sessions, files included', () => withTempIndex((index) => {
+  const dir = SessionManager.HISTORY_DIR;
+  fs.writeFileSync(path.join(dir, 'empty.jsonl'), '');
+  fs.writeFileSync(path.join(dir, 'corrupt.jsonl'), JSON.stringify({ role: 'user', content: 'ok' }) + '\nnot-json\n');
+  fs.writeFileSync(path.join(dir, 'allcorrupt.jsonl'), 'garbage\nlines\n');
+  fs.writeFileSync(path.join(dir, 'salvage.jsonl'), 'garbage\n{"role":"user","content":"ok"}\n');
+  fs.writeFileSync(index,
+    JSON.stringify({ id: 'salvage', created: 'x', modified: 'x' }) + '\n' +
+    JSON.stringify({ id: 'empty', created: 'x', modified: 'x' }) + '\n' +
+    JSON.stringify({ id: 'corrupt', created: 'x', modified: 'x' }) + '\n' +
+    JSON.stringify({ id: 'allcorrupt', created: 'x', modified: 'x' }) + '\n'
+  );
+  const listed = new SessionManager().listSessions();
+  assert.deepEqual(listed.map(e => e.id).sort(), ['corrupt', 'salvage']);
+  assert.equal(fs.existsSync(path.join(dir, 'empty.jsonl')), false);
+  assert.equal(fs.existsSync(path.join(dir, 'allcorrupt.jsonl')), false);
+  assert.equal(fs.existsSync(path.join(dir, 'corrupt.jsonl')), true); // salvageable
+  assert.equal(fs.existsSync(path.join(dir, 'salvage.jsonl')), true); // kept too
+}));
+
+test('repairIndex re-indexes orphan transcripts with file creation date', () => withTempIndex((index) => {
+  const dir = SessionManager.HISTORY_DIR;
+  const file = path.join(dir, 'orphan.jsonl');
+  fs.writeFileSync(file, JSON.stringify({ role: 'user', content: 'found me' }) + '\n');
+  fs.writeFileSync(index, '');
+  const entries = new SessionManager().listSessions();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].id, 'orphan');
+  assert.equal(entries[0].summary, 'found me');
+  assert.equal(entries[0].messageCount, 1);
+  // created comes from the filesystem, not "right now"
+  const stat = fs.statSync(file);
+  const created = Date.parse(entries[0].created);
+  assert.ok(created >= (stat.birthtimeMs || stat.mtimeMs) - 1 && created <= Date.now() + 1);
+}));
+
+test('repairIndex ignores legacy .json files', () => withTempIndex((index) => {
+  const dir = SessionManager.HISTORY_DIR;
+  fs.writeFileSync(path.join(dir, 'old.json'), JSON.stringify({ history: [{ role: 'user', content: 'legacy' }] }));
+  fs.writeFileSync(index, '');
+  assert.deepEqual(new SessionManager().listSessions(), []);
+  assert.equal(fs.existsSync(path.join(dir, 'old.json')), true); // untouched
+}));
+
+test('repairIndex leaves a clean index untouched', () => withTempIndex((index) => {
+  const dir = SessionManager.HISTORY_DIR;
+  fs.writeFileSync(path.join(dir, 'a.jsonl'), JSON.stringify({ role: 'user', content: 'hi' }) + '\n');
+  fs.writeFileSync(index, JSON.stringify({ id: 'a', summary: 'hi', messageCount: 1, created: 'c', modified: 'm' }) + '\n');
+  assert.equal(new SessionManager().repairIndex(), false);
+}));
+
+test('saveSession skips empty sessions entirely', () => withTempIndex(() => {
+  const sm = new SessionManager();
+  sm.saveSession({ id: 'a', context: { messages: [] } });
+  sm.saveSession({ id: 'b', context: { messages: [{ role: 'user', content: 'x', ephemeral: true }] } });
+  assert.equal(sm.listSessions().length, 0);
+  assert.equal(fs.existsSync(path.join(SessionManager.HISTORY_DIR, 'a.jsonl')), false);
 }));
