@@ -21,11 +21,26 @@ const { Logger, formatMs, formatBodyGlyph } = require('../util.js');
  * Walks backwards through messages, counting user-role messages
  * until we hit `count`, then returns that index.
  */
+/**
+ * True if a stored message must never be shown in the replayed history:
+ * - `ephemeral`: live-only nudges (older sessions persisted these as
+ *   ordinary user messages, ignoring the flag).
+ * - `hidden`: persisted for the model's context (e.g. the final todo
+ *   snapshot) but never drawn in the TUI.
+ * - `<system-reminder>` content: belt-and-braces for old files.
+ */
+function isHiddenFromUser(msg) {
+  return !!msg.ephemeral
+    || !!msg.hidden
+    || (typeof msg.content === 'string' && msg.content.includes('<system-reminder>'));
+}
+
 function recentTurnsCutoff(messages, count = 5) {
   let userCount = 0;
   let cutoffIdx = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === 'user') {
+    const msg = messages[i];
+    if (msg.role === 'user' && !isHiddenFromUser(msg)) {
       userCount++;
       if (userCount === count) {
         cutoffIdx = i;
@@ -47,12 +62,10 @@ class Program {
    * @returns {{ id: string, messages: any[] } | null}
    */
   static resumeSession(id) {
-    console.error('DBG: resumeSession id=', JSON.stringify(id));
     if (!id) return null;
     const SessionManager = require('../lib/session-manager.js');
     const sm = new SessionManager();
     const messages = sm.readSession(id);
-    console.error('DBG: readSession ->', messages ? messages.length + ' messages' : messages);
     if (!messages || messages.length === 0) return null;
     return { id, messages };
   }
@@ -393,8 +406,11 @@ class Program {
       const cutoff = recentTurnsCutoff(this.session.messages, 5);
       for (const msg of this.session.messages.slice(cutoff)) {
         // Only show user and model messages in the chat history —
-        // tool messages are ephemeral UI elements that get regenerated
+        // tool messages are ephemeral UI elements that get regenerated,
+        // and hidden/reminder messages are never shown in a live session,
+        // so they must not appear on resume either.
         if (msg.role !== 'user' && msg.role !== 'model' && msg.role !== 'assistant') continue;
+        if (isHiddenFromUser(msg)) continue;
         // Map 'assistant' (API role) to 'model' (UI role)
         const role = msg.role === 'assistant' ? 'model' : msg.role;
         const content = role === 'model'

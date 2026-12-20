@@ -95,13 +95,18 @@ class SessionManager {
   /**
    * Save a session to disk.
    * @param {Session} session - The session to save
+   * @param {Array} [extra] - Extra records to append (e.g. a hidden todo
+   *   snapshot) that are not part of the live context.
    */
-  saveSession(session) {
+  saveSession(session, extra = null) {
     // Ensure history directory exists
     fs.mkdirSync(SessionManager.HISTORY_DIR, { recursive: true });
 
-    // Write all messages as JSONL
-    const allMessages = session.context.messages;
+    // Write all messages as JSONL, skipping ephemeral ones (e.g. injected
+    // system reminders) that are only meaningful within a live context.
+    const allMessages = extra
+      ? [...session.context.messages.filter(m => !m.ephemeral), ...extra]
+      : session.context.messages.filter(m => !m.ephemeral);
     const messages = allMessages.map(m => JSON.stringify(m));
 
     fs.writeFileSync(

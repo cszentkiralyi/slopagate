@@ -36,6 +36,11 @@ Best practices: call with mode "edit" to set the full list, and "view" to check 
     return this.#todos.map(i => i.trim()).join('\n');
   }
 
+  /** The current todo list, formatted the same way the ambient reminder renders it. */
+  get snapshot() {
+    return this.#todos.length > 0 ? this.#getCompactList() : null;
+  }
+
   #logNudgeResponse(mutationCount) {
     if (this.#lastNudgeTodosSnapshot === null) return;
     const current = this.#snapshotTodos();

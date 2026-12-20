@@ -71,6 +71,23 @@ class Harness {
   ambientReminder(message) {
     this.#pendingAmbientReminders.add(message);
   }
+
+  /**
+   * Save the current session, first persisting a snapshot of the todo list
+   * (if any) as a hidden user message. The snapshot is part of the model's
+   * context on resume so the agent keeps its place, but it is never drawn
+   * in the TUI replay.
+   */
+  saveSession() {
+    const todoTool = this.toolbox?.get('Todo');
+    const snapshot = todoTool?.snapshot;
+    // Persist the snapshot as a trailing record without adding it to the
+    // live context (it would otherwise accumulate across saves).
+    const extra = snapshot
+      ? [{ role: 'user', content: `[Todo]\n${snapshot}`, hidden: true }]
+      : null;
+    return this.sessionManager.saveSession(this.session, extra);
+  }
   
   /**
    * Amalgamate pending ambient reminders into a single user message
@@ -267,7 +284,7 @@ class Harness {
         onModelContent: (content) => Events.emit('model:content', { content }),
         onTurnEnd: (aborted) => {
           Events.emit('turn:user', aborted ? { interrupted: true } : {});
-          this.sessionManager.saveSession(this.session);
+          this.saveSession();
         }
       },
       config: this.config,
