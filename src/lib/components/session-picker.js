@@ -87,7 +87,10 @@ class SessionPicker extends Component {
 
     const meta = `  ${when}  `;
     const indent = 2; // marker + space
-    const avail = Math.max(1, width - indent - ANSI.measure(meta));
+    const count = session.messageCount ? ANSI.dim(`  (${session.messageCount})`) : '';
+    // Reserve room for the count suffix so the whole line fits `width` and
+    // never wraps — callers redraw in place based on line count.
+    const avail = Math.max(1, width - indent - ANSI.measure(meta) - ANSI.measure(count));
     // Summaries are already single-line plain text, so measuring is safe.
     const shown = ANSI.measure(summary) > avail
       ? summary.slice(0, Math.max(0, avail - 1)) + '…'
@@ -95,7 +98,6 @@ class SessionPicker extends Component {
 
     const pad = ' '.repeat(Math.max(0, avail - ANSI.measure(shown)));
     const body = active ? ANSI.bold(shown) : shown;
-    const count = session.messageCount ? ANSI.dim(`  (${session.messageCount})`) : '';
     return `${marker} ${ANSI.dim(meta)}${body}${pad}${count}`;
   }
 

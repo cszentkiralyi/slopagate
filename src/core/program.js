@@ -75,15 +75,24 @@ class Program {
     process.stdout.write('\x1b[?25h'); // ensure cursor is visible
     process.stdin.setRawMode(true);
     process.stdin.resume();
+    let drew = false;
     return new Promise((resolve) => {
       const draw = () => {
         const width = process.stdout.columns || 80;
         const rows = sessions.map((s, i) => SessionPicker.lineFor(s, i === active, width - 2));
-        process.stdout.write(
-          '\x1b[2J\x1b[H' + ANSI.bold('Resume a session:') + '\n' +
+        // Redraw in place: move up over the previous frame, overwrite it,
+        // and erase anything below. Never touch scrollback above us.
+        // The frame is always sessions.length + 2 lines (header + hint),
+        // and the cursor rests on its last line after drawing.
+        const frame =
+          ANSI.bold('Resume a session:') + '\n' +
           rows.join('\n') + '\n' +
-          ANSI.dim('  ↑/↓ select · enter resume · esc cancel')
+          ANSI.dim('  ↑/↓ select · enter resume · esc cancel');
+        const up = sessions.length + 1;
+        process.stdout.write(
+          (drew ? ANSI.cursorUp(up) : '') + frame + ANSI.eraseDown()
         );
+        drew = true;
       };
       const key = (buf) => {
         const k = buf.toString();
