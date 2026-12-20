@@ -15,6 +15,7 @@ class TextInput extends Component {
   };
 
   #value = '';
+  #valueInstances = 0;
   #caret = 0;
   #history = {};
   #historyIdx = {};
@@ -29,6 +30,11 @@ class TextInput extends Component {
   get mode() { return this.#mode; }
 
   get value() { return this.#value; }
+  set value(v) {
+    if (typeof v !== 'string') console.error('SETVALUE:', JSON.stringify(v), new Error().stack);
+    this.#value = v;
+  }
+  static instances = 0;
   get hint() {
     // Never call if we can't, or the user ain't typing
     if (!this.getHint || !this.#value || !this.value.length)
@@ -152,29 +158,21 @@ class TextInput extends Component {
         this.#value = this.#value.substring(0, this.#caret)
           + this.#value.substring(this.#caret + 1);
       }
-    } else if (k ===TextInput.KEYS.UP) {  // up
+    } else if (k === TextInput.KEYS.UP || k === TextInput.KEYS.DOWN) { // history recall
       const modeHistory = this.#history[this.#mode] || [];
       if (modeHistory.length === 0) return;
-      if (this.#historyIdx[this.#mode] === undefined || this.#historyIdx[this.#mode] === -1) {
-        this.#historyIdx[this.#mode] = 0;
-      } else if (this.#historyIdx[this.#mode] < modeHistory.length - 1) {
-        this.#historyIdx[this.#mode]++;
-      }
-      this.#value = modeHistory[this.#historyIdx[this.#mode]];
-      this.#caret = this.#value.length;
-    } else if (k ===TextInput.KEYS.DOWN) { // down
-      const modeHistory = this.#history[this.#mode] || [];
-      if (this.#historyIdx[this.#mode] === 0) {
-        this.#historyIdx[this.#mode] = -1;
-        this.#value = '';
-      } else if (this.#historyIdx[this.#mode] > 0) {
-        this.#historyIdx[this.#mode]--;
-      }
-      if (this.#historyIdx[this.#mode] !== -1) {
-        this.#value = modeHistory[this.#historyIdx[this.#mode]];
+      let idx = this.#historyIdx[this.#mode];
+      if (k === TextInput.KEYS.UP) {
+        // Walk toward newest; stop before pasting an empty entry on top of
+        // an unfinished draft.
+        if (idx === undefined || idx < 0) idx = 0;
+        else if (idx < modeHistory.length - 1 && modeHistory[idx + 1] !== '') idx++;
       } else {
-        this.#value = '';
+        // Walk toward older; -1 means "back to the draft".
+        if (idx > 0) idx--;
       }
+      this.#historyIdx[this.#mode] = idx;
+      this.#value = idx >= 0 ? (modeHistory[idx] ?? '') : '';
       this.#caret = this.#value.length;
     } else if (k ===TextInput.KEYS.RIGHT) { // right
       if (this.#caret < len) this.#caret++;
