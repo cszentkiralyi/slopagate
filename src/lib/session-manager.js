@@ -78,6 +78,7 @@ class SessionManager {
         return JSON.stringify({
           ...entry,
           ...(session.summary !== undefined && { summary: session.summary }),
+          ...(session.name !== undefined && { name: session.name }),
           ...(session.messageCount !== undefined && { messageCount: session.messageCount }),
           modified
         });
@@ -123,6 +124,8 @@ class SessionManager {
       messageCount,
       modified: now
     };
+    // A user-assigned name wins over the auto summary and must survive saves.
+    if (session.name) indexEntry.name = session.name;
 
     if (this.#savedSessions.has(session.id)) {
       this.#updateIndex(indexEntry, now);
@@ -131,6 +134,33 @@ class SessionManager {
       this.#appendIndex({ ...indexEntry, created: now });
       this.#savedSessions.add(session.id);
     }
+  }
+
+  /**
+   * Set (or clear, with an empty name) a user-chosen label for a session.
+   * The name takes precedence over the auto summary in pickers/lists.
+   * @param {string} id
+   * @param {string} name
+   */
+  nameSession(id, name) {
+    name = (name || '').replace(/\s+/g, ' ').trim();
+    if (!name) return;
+    if (!fs.existsSync(SessionManager.HISTORY_INDEX)) return;
+
+    const lines = fs.readFileSync(SessionManager.HISTORY_INDEX, 'utf-8').trim().split('\n');
+    const updated = lines.map(line => {
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch (err) {
+        return line;
+      }
+      if (entry.id === id) {
+        return JSON.stringify({ ...entry, name });
+      }
+      return line;
+    });
+    fs.writeFileSync(SessionManager.HISTORY_INDEX, updated.join('\n') + '\n');
   }
 
   /**

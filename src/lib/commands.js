@@ -274,6 +274,27 @@ const Commands = [
   },
 
   {
+    name: 'name',
+    hint: 'Name the current session',
+    arguments: [{ name: 'name' }],
+    handler: async (harness, name) => {
+      const id = harness.session?.id;
+      if (!id) {
+        harness.emitCommandMessage('No active session to name.');
+        return;
+      }
+      name = (name || '').trim();
+      if (!name) {
+        harness.emitCommandMessage('Usage: /name <name>');
+        return;
+      }
+      harness.sessionManager.nameSession(id, name);
+      harness.session.name = name;
+      harness.emitCommandMessage(`Session named: ${name}`);
+    }
+  },
+
+  {
     name: 'sessions',
     hint: 'List all saved sessions',
     handler: async (harness) => {
@@ -286,8 +307,9 @@ const Commands = [
         .map(s => {
           const created = isRecent(s.created) ? formatRelativeDate(s.created) : formatDate(s.created);
           const modified = isRecent(s.modified) ? formatRelativeDate(s.modified) : formatDate(s.modified);
-          const summary = s.summary ? `  ${s.summary}` : '';
-          return `  ${s.id}  modified: ${modified}${summary}`;
+          const label = s.name || s.summary;
+          const suffix = s.name && s.summary ? `  (${s.summary})` : '';
+          return `  ${s.id}  modified: ${modified}${label ? `  ${label}${suffix}` : ''}`;
         })
         .join('\n');
       harness.emitCommandMessage(`${sessions.length} session(s):\n${lines}`);

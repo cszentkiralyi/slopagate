@@ -80,10 +80,13 @@ class SessionPicker extends Component {
   static lineFor(session, active, width) {
     const marker = active ? '❯' : ' ';
     const when = SessionPicker.relativeTime(session.modified);
-    // Older sessions predate summary recording, so fall back to the id.
-    const summary = (session.summary && session.summary.length)
-      ? session.summary
-      : `(no summary) ${session.id}`;
+    // A user-assigned name wins over the auto summary; older sessions
+    // predate summary recording, so fall back to the id.
+    const summary = (session.name && session.name.length)
+      ? session.name
+      : (session.summary && session.summary.length)
+        ? session.summary
+        : `(no summary) ${session.id}`;
 
     const meta = `  ${when}  `;
     const indent = 2; // marker + space

@@ -51,3 +51,60 @@ test('summarize flattens and truncates', () => {
 test('summarize handles missing user message', () => {
   assert.deepEqual(SessionManager.summarize([{ role: 'model', content: 'hi' }]), { summary: '', messageCount: 1 });
 });
+
+test('lineFor prefers user-assigned name over summary', () => {
+  const s = { ...fake(1), name: 'My Session' };
+  assert.match(SessionPicker.lineFor(s, false, 80), /My Session/);
+  assert.doesNotMatch(SessionPicker.lineFor(s, false, 80), /s1/);
+});
+
+// --- nameSession: uses a temp index file, restored afterwards ---
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+function withTempIndex(run) {
+  const realIndex = SessionManager.HISTORY_INDEX;
+  const realDir = SessionManager.HISTORY_DIR;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'slop-sessions-'));
+  SessionManager.HISTORY_INDEX = path.join(tmp, 'history.jsonl');
+  SessionManager.HISTORY_DIR = tmp;
+  try {
+    return run(SessionManager.HISTORY_INDEX);
+  } finally {
+    SessionManager.HISTORY_INDEX = realIndex;
+    SessionManager.HISTORY_DIR = realDir;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test('nameSession writes name into the index entry', () => withTempIndex((index) => {
+  fs.writeFileSync(index, JSON.stringify({ id: 'a', summary: 'auto text', modified: 'x' }) + '\n');
+  new SessionManager().nameSession('a', 'Custom   Name');
+  const entries = new SessionManager().listSessions();
+  assert.equal(entries[0].name, 'Custom Name'); // whitespace collapsed
+  assert.equal(entries[0].summary, 'auto text'); // summary untouched
+}));
+
+test('nameSession ignores empty names and unknown ids', () => withTempIndex((index) => {
+  fs.writeFileSync(index, JSON.stringify({ id: 'a', summary: 'auto text' }) + '\n');
+  const sm = new SessionManager();
+  sm.nameSession('a', '   ');
+  sm.nameSession('nope', 'Ghost');
+  const entries = sm.listSessions();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].name, undefined);
+}));
+
+test('saveSession preserves an existing name across saves', () => withTempIndex(() => {
+  const sm = new SessionManager();
+  const session = { id: 'a', name: 'Keep Me', context: { messages: [] } };
+  sm.saveSession(session);                       // first save registers the id
+  sm.nameSession('a', 'Keep Me');               // user renames in the index
+  session.context.messages = [{ role: 'user', content: 'hello' }];
+  sm.saveSession(session);                      // auto-summary must not clobber
+  const entries = sm.listSessions();
+  const entry = entries.find(e => e.id === 'a');
+  assert.equal(entry.name, 'Keep Me');
+  assert.equal(entry.summary, 'hello');         // summary still refreshed
+}));
