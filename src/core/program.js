@@ -95,8 +95,8 @@ class Program {
         const rows = sessions.map((s, i) => SessionPicker.lineFor(s, i === active, width - 2));
         // Redraw in place: move up over the previous frame, overwrite it,
         // and erase anything below. Never touch scrollback above us.
-        // The frame is always sessions.length + 2 lines (header + hint),
-        // and the cursor rests on its last line after drawing.
+        // The frame is always sessions.length + 2 lines (header + hint);
+        // after drawing, the cursor rests on the last line (the hint).
         const frame =
           ANSI.bold('Resume a session:') + '\n' +
           rows.join('\n') + '\n' +
@@ -107,6 +107,14 @@ class Program {
         );
         drew = true;
       };
+      // Park the cursor back on the picker's header line, erase everything
+      // from there down, so the first TUI draw starts on a clean screen
+      // instead of printing below (and above) the picker. The frame ends
+      // with a `\n`, so the cursor rests one line *past* the hint; the
+      // header is `sessions.length + 2` lines up from there. We move
+      // without emitting newlines, which would otherwise scroll the frame.
+      const moveToPickerTop = () =>
+        process.stdout.write(`\x1b[${sessions.length + 2}A` + ANSI.eraseDown());
       const key = (buf) => {
         const k = buf.toString();
         let done = false;
@@ -127,7 +135,12 @@ class Program {
           // event loop alive, and the TUI that follows re-arms raw mode
           // itself. Pausing here would let the process exit instantly.
           process.stdin.resume();
-          process.stdout.write('\x1b[?25h\n');
+          // Cursor stays visible: the TUI's first draw starts here, and a
+          // visible cursor makes the scroll-up it causes read as "the
+          // picker scrolled away" rather than content appearing from
+          // nowhere.
+          process.stdout.write('\x1b[?25h');
+          moveToPickerTop();
         } else {
           draw();
         }
