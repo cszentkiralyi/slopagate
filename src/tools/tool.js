@@ -62,7 +62,9 @@ class Tool {
   
   simplifyPath(p) {
     let simplified = path.relative('.', p);
-    return (simplified && simplified.length) ? simplified : '.';
+    return (simplified && simplified.length)
+      ? (!p || simplified.length < p.length) ? simplified : p
+      : '.';
   }
   
   aggregate(n) {
