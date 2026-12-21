@@ -1,6 +1,7 @@
 const { Logger } = require('../util.js');
 const ANSI = require ('./ansi.js');
 const Layers = require('./layers/layers.js');
+const { Config } = require('../core/config.js');
 
 const CONTEXT_CONFIGS = {
   low: {
