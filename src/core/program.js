@@ -761,7 +761,6 @@ class Program {
   }
   
   async dispose() {
-    console.error('DBGX dispose called');
     this.timers.stop('afk');
     this.harness.sessionManager.saveSession(this.harness.session);
     await this.harness.dispose();
