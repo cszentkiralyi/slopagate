@@ -874,6 +874,11 @@ class Harness {
           });
         } else {
           let parsedArgs = typeof call.function.arguments === 'string' ? JSON.parse(call.function.arguments) : call.function.arguments;
+          // Malformed model output must never degrade into an empty-args run
+          // (e.g. an Edit silently no-opping); surface it as a tool error.
+          if (!parsedArgs || typeof parsedArgs !== 'object') {
+            throw new Error(`failed to parse arguments for "${name}" — model returned malformed JSON`);
+          }
           Events.emit('tool:call', { id, name, args: parsedArgs, temppath: this.session.tempdir, config: this.config });
         }
       } catch (err) {

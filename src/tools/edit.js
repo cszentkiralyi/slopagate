@@ -66,9 +66,12 @@ class EditTool extends Tool {
     try {
       if (fileExists) {
         await fs.copyFile(file_path, temp_path);
-        let content = await fs.readFile(temp_path);
-        if (content.includes(old_str)) {
-          content = content.toString().replace(old_str, new_str);
+        let content = await fs.readFile(temp_path).then(b => b.toString());
+        let idx = content.indexOf(old_str);
+        if (idx !== -1) {
+          // Splice literally: String#replace interprets $-patterns in
+          // new_str as capture substitutions and would corrupt the edit.
+          content = content.slice(0, idx) + new_str + content.slice(idx + old_str.length);
           await fs.writeFile(temp_path, content);
           await fs.rm(file_path);
           await fs.copyFile(temp_path, file_path);
