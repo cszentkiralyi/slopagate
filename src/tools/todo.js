@@ -157,6 +157,8 @@ Best practices: call with mode "edit" to set the full list, and "view" to check 
   }
 
   async handler(args, tool) {
+    // Per-call harness context takes precedence; fall back to instance harness
+    const harness = tool?.harness || this.harness;
     const mode = args.mode || 'unknown';
 
     if (mode === 'edit') {
@@ -169,14 +171,14 @@ Best practices: call with mode "edit" to set the full list, and "view" to check 
       this.#mutationCount = 0;
       const nudgeMsg = `Todo list updated:\n${this.#getCompactList()}`;
       Logger.log(`[Todo] nudge: ${nudgeMsg.replace(/\n/g, ' | ')}`);
-      this.harness.nudge(nudgeMsg);
+      harness.nudge(nudgeMsg);
       this.#editNudgeGiven = 0;
       this.#nextEditNudgeThreshold = null;
       const allDone = this.#todos.every(item => /^- \[[xX]\]/.test(item));
       if (allDone && this.#todos.length > 0) {
         const nudgeMsg2 = `Todo list is fully completed. Use the ${this.name} tool to uncheck any items that weren't actually finished, or add new items if needed. If accurate, continue.`;
         Logger.log(`[Todo] nudge: ${nudgeMsg2}`);
-        this.harness.nudge(nudgeMsg2);
+        harness.nudge(nudgeMsg2);
       }
       return `Todo list updated (${this.#todos.length} items).`;
     }
