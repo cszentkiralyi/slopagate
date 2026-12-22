@@ -31,13 +31,18 @@ const CONTEXT_CONFIGS = {
       injection: (1 / 8),
       reserved: (1 / 5)
     },
+    // Hysteresis band: cull at >= 0.85 saturation, stop culling at <= 0.70.
+    // A compaction that lands below the low watermark buys enough headroom
+    // that the next tool call or two won't re-trigger it.
+    high_saturation: 0.85,
+    low_saturation: 0.7,
     layers: {
       chat_score: { threshold: 0.25, saturation: 0.7 },
-      tool_error: { ttl: 0, hint_ttl: 3, user_turns: 1 }, // "hint"-type errors get more TTL
-      tool_age: { ttl: 0, user_turns: 3 },
-      tool_length: { user_turns: 2, max: (1 / 10) },
+      tool_error: { ttl: 0, hint_ttl: 3, user_turns: 0 }, // "hint"-type errors get more TTL
+      tool_age: { ttl: 0, user_turns: 0 },
+      tool_length: { user_turns: 0, max: (1 / 10) },
       tool_total: { max: (1 / 2) },
-      model_reasoning: { user_turns: 1, ttl: 0 }
+      model_reasoning: { user_turns: 0, ttl: 0 }
     }
   },
   high: {
@@ -175,11 +180,26 @@ class Context {
       summarize: opts?.summarize ?? (async () => 'Summary')
     }, saturation = this.estimates.saturation,
       verbatim, n_layer, layer, i, u, m, r, s;
+    // Hysteresis: layers may only fire between the high and low watermarks
+    // (per-aggression config.high_saturation / config.low_saturation,
+    // defaulting to the target saturation). Running below the low watermark
+    // is a no-op, so a compaction that doesn't get us all the way down
+    // doesn't re-fire on every subsequent tool call.
+    const high_watermark = CONTEXT_CONFIGS[this.aggression_level].high_saturation
+        ?? this.budget.target_saturation ?? 0.85,
+      low_watermark = CONTEXT_CONFIGS[this.aggression_level].low_saturation
+        ?? this.budget.target_saturation ?? 0.7;
     //Logger.log(`compact: Starting with ${this.messages.length} messages`);
     for (n_layer of layers) {
       if (!(layer = Layers[n_layer])) continue;
       arg.config = this.getLayerConfig(n_layer);
       if (arg.config.disable) continue;
+      // Recompute saturation after each layer so later layers see the effect
+      // of earlier ones instead of a stale pre-compaction number.
+      saturation = (Context.estimate(Context.transcript(arg.messages))
+        + (this.budget.reserved || 0)) / this.config.get('context_window');
+      if (saturation > high_watermark) continue; // not time to compact yet
+      if (saturation <= low_watermark) break;    // enough — stop before further prefix rewrites
       if (saturation < (arg.config.saturation || 0)) continue;
       if (arg.messages.length < (arg.config.min_messages || 0)) continue;
       const beforeHash = Context.hash(arg.messages);
