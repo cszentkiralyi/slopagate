@@ -303,13 +303,15 @@ const Commands = [
         harness.emitCommandMessage('No saved sessions.');
         return;
       }
+      const idWidth = Math.max(...sessions.map(s => s.id.length));
       const lines = sessions
         .map(s => {
-          const created = isRecent(s.created) ? formatRelativeDate(s.created) : formatDate(s.created);
           const modified = isRecent(s.modified) ? formatRelativeDate(s.modified) : formatDate(s.modified);
-          const label = s.name || s.summary;
-          const suffix = s.name && s.summary ? `  (${s.summary})` : '';
-          return `  ${s.id}  modified: ${modified}${label ? `  ${label}${suffix}` : ''}`;
+          let label = s.name || s.summary || '';
+          if (s.name && s.summary) label += ` (${s.summary})`;
+          if (!label) label = '(unnamed)';
+          const head = `  ${s.id.padEnd(idWidth)}  modified: ${modified}`;
+          return `${head}\n      ${label}`;
         })
         .join('\n');
       harness.emitCommandMessage(`${sessions.length} session(s):\n${lines}`);

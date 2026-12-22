@@ -75,6 +75,7 @@ class Terminal extends Container {
       this.#first_draw = false;
       //this.log('Term: first draw');
       fs.writeSync(process.stdout.fd, lines.join('\n'));
+      this._lines = lines;
       return;
     }
     
@@ -98,6 +99,7 @@ class Terminal extends Container {
     //this.log(`Term: got ${lines.length} lines, last draw ${plen}; skipping ${skip} so we clear ${clearHeight}`);
 
     fs.writeSync(process.stdout.fd, output);
+    this._lines = lines;
   }
   
   giveFocus(c) {

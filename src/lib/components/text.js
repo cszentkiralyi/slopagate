@@ -34,6 +34,7 @@ class Text extends Component {
       lines.push(...Text.fit(line, width, {
         padding: this.padding,
         align: !!this.align,
+        indent: true, // carry leading whitespace into alignX so wrapped lines stay aligned
         fill: ('fill' in this) ? this.fill : !!this.bg,
         forceAlign: this.forceAlign,
         justify: this.justify

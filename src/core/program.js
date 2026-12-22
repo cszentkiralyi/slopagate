@@ -469,7 +469,11 @@ class Program {
       if (id) {
         const msg = this.#commandMessages.get(id);
         if (msg && content) {
-          msg.body = (msg.body ? msg.body + '\n' : '') + ANSI.fg(formatBodyGlyph(content), 248);
+          // Re-format the whole body so the glyph/indent stays consistent
+          const plain = (msg.body || '')
+            .replaceAll(ANSI.fgEsc(248), '')
+            .replaceAll(ANSI.RESET_ESCAPE, '');
+          msg.body = ANSI.fg(formatBodyGlyph(plain ? plain + '\n' + content : content), 248);
           this.interface.draw();
         }
       } else {

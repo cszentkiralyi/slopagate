@@ -7,6 +7,10 @@ const ANSI = require('./lib/ansi.js');
 function formatBodyGlyph(text) {
   if (!text) return text;
   const BODY_GLYPH = '└ ';
+  // Indent continuation lines with literal spaces (not a cursor forward
+  // move, which the terminal may render narrower than the glyph) to the
+  // full width of the glyph + trailing space, so wrapped lines align under
+  // the leading text of the first line.
   const BODY_INDENT = ' '.repeat(ANSI.measure(BODY_GLYPH));
   const lines = text.split('\n');
   return lines.map((l, i) => i === 0 ? `${BODY_GLYPH}${l}` : `${BODY_INDENT}${l}`).join('\n');
