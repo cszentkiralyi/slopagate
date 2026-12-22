@@ -48,6 +48,10 @@ const CONTEXT_CONFIGS = {
   high: {
     saturation: 0.5,
     max_context_window: 2 ** 14, // 16K
+    // Hysteresis band sized for a small window: enter the stack at >= 0.75,
+    // stop culling at <= 0.55 so one pass buys several turns of headroom.
+    high_saturation: 0.75,
+    low_saturation: 0.55,
     tool_output_limit: 20,
     tool_line_limit: 256,
     budget: {
@@ -66,6 +70,10 @@ const CONTEXT_CONFIGS = {
   xhigh: {
     saturation: 0.4,
     max_context_window: 2 ** 13, // 8K
+    // Hysteresis band sized for a tiny window: enter at >= 0.65, stop
+    // culling at <= 0.45.
+    high_saturation: 0.65,
+    low_saturation: 0.45,
     tool_output_limit: 20,
     tool_line_limit: 256,
     budget: {
