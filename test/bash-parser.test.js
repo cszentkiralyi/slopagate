@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const parse = require('../src/lib/bash-parser');
+const parseBash = parse;
 
 test('parses simple command', (t) => {
   const result = parse('ls');
@@ -295,6 +296,27 @@ test('handles newlines inside double quotes (multiline commit message)', (t) => 
   assert.strictEqual(result.commands[0].subcommand, 'commit');
   assert.deepStrictEqual(result.commands[0].flags, ['-m']);
   assert.deepStrictEqual(result.commands[0].paths, ['VIBE: refactor\n\nReplace inline regex']);
+});
+
+test('exposes subcommand set for compound commands', (t) => {
+  assert.ok(parseBash.subcommands.has('git'));
+  assert.ok(parseBash.subcommands.has('npm'));
+  assert.ok(!parseBash.subcommands.has('ls'));
+});
+
+test('gate form normalizes whitespace and preserves token boundaries', (t) => {
+  const result = parse('node    -e "const x = 1"');
+  assert.strictEqual(result.commands[0].gate, 'node -e const x = 1');
+
+  // Heredoc tokens are restored, so the gate form contains the full body
+  const heredoc = parse('cat <<EOF\nhello\nEOF');
+  assert.strictEqual(heredoc.commands[0].gate, 'cat <<EOF\nhello\nEOF');
+
+  // input keeps the original text; raw is the pre-tokenization text
+  const multi = parse('git commit -m "line1\n\nline2"');
+  assert.strictEqual(multi.commands[0].input, 'git commit -m "line1\n\nline2"');
+  assert.strictEqual(multi.commands[0].raw, 'git commit -m "line1\n\nline2"');
+  assert.strictEqual(multi.commands[0].gate, 'git commit -m line1\n\nline2');
 });
 
 test('handles newlines inside single quotes', (t) => {

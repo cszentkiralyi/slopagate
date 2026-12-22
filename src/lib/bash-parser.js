@@ -305,11 +305,20 @@ function classify(command, subcommand, flags, paths) {
 // restoration inside parseCommand matches what protectHeredocs produced.
 let _currentHeredocs = new Map();
 
-function parseCommand(raw) {
-  const restored = restoreHeredocs(raw, _currentHeredocs);
-  const tokens = tokenize(restored);
+// Canonical form used for permission gating: whitespace-normalized tokens
+// joined by single spaces, heredoc bodies replaced by opaque placeholders.
+// Quote-stripping means this differs from the shell's raw text, but token
+// boundaries are preserved, so prefix patterns match on word boundaries
+// instead of mid-token.
+function gateForm(tokens) {
+  return tokens.join(' ');
+}
+
+function parseCommand(input) {
+  const raw = restoreHeredocs(input, _currentHeredocs);
+  const tokens = tokenize(raw);
   if (tokens.length === 0) {
-    return { raw: restored, tokens: [], command: null, subcommand: null, flags: [], paths: [], redirects: [] };
+    return { input, raw, gate: raw.trim(), tokens: [], command: null, subcommand: null, flags: [], paths: [], redirects: [] };
   }
 
   let command = tokens[0];
@@ -343,7 +352,7 @@ function parseCommand(raw) {
     }
   }
 
-  return { raw: restored, tokens, command, subcommand, flags, paths, redirects };
+  return { input, raw, gate: gateForm(tokens), tokens, command, subcommand, flags, paths, redirects };
 }
 
 function isRedirect(tok) {
@@ -445,4 +454,4 @@ function parse(input) {
   return { raw, commands };
 }
 
-module.exports = Object.assign(parse, { hasWriteRedirects });
+module.exports = Object.assign(parse, { hasWriteRedirects, subcommands: KNOWN_COMPOUNDS });

@@ -68,26 +68,43 @@ class BashTool extends Tool {
     }
   }
 
+  // Pattern matching on a whitespace-normalized command string. A trailing
+  // '*' requires a word boundary (or end of string) after the prefix, so
+  // 'node *' matches 'node --check x' but not 'nodebad', and 'git log *'
+  // matches bare 'git log'.
+  static #matchesPattern(pattern, command) {
+    if (pattern.endsWith('*')) {
+      const prefix = pattern.slice(0, -1).trimEnd();
+      if (prefix === '') return true;
+      if (!command.startsWith(prefix)) return false;
+      return command.length === prefix.length || command[prefix.length] === ' ';
+    }
+    return command === pattern;
+  }
+
   permissionGate(command) {
-    const matchesPattern = ({ pattern, readonly }) => {
-      if (this.readonly && !readonly) return false;
-      if (pattern.endsWith('*')) {
-        return command.startsWith(pattern.substring(0, pattern.length - 1));
-      }
-      return command === pattern;
-    };
+    const matches = ({ pattern, readonly }) =>
+      !this.readonly || readonly
+        ? BashTool.#matchesPattern(pattern, command)
+        : false;
 
     // Check user-scoped patterns first (more permissive), then built-in
-    if (this.#userPatterns.some(matchesPattern)) return true;
-    return BashTool.SAFE_BASH_CMDS.some(matchesPattern);
+    if (this.#userPatterns.some(matches)) return true;
+    return BashTool.SAFE_BASH_CMDS.some(matches);
   }
-  
+
   toolHint(command) {
-    return BashTool.TOOL_HINTS.find(({ pattern }) => {
-      if (pattern.endsWith('*'))
-        return command.startsWith(pattern.substring(0, pattern.length - 1));
-      return command === pattern;
-    });
+    return BashTool.TOOL_HINTS.find(({ pattern }) =>
+      BashTool.#matchesPattern(pattern, command));
+  }
+
+  // Human-readable, bounded name for error messages. Never echo long
+  // command text (script bodies, commit messages) back at the model.
+  static #describeCommand(cmd) {
+    const name = (tok) => String(tok || '').trim().slice(0, 40);
+    const base = name(cmd.command);
+    if (cmd.subcommand && cmd.subcommand.startsWith('-')) return base;
+    return cmd.subcommand ? `${base} ${name(cmd.subcommand)}` : base;
   }
 
   async handler(args, tool) {
@@ -95,12 +112,14 @@ class BashTool extends Tool {
     const parsed = parseBash(command);
     if (parsed.commands.length === 0) return '';
 
-    // Gate: reject if any sub-command fails
+    // Gate: reject if any sub-command fails (deduped messages)
+    const errors = new Set();
     for (const cmd of parsed.commands) {
-      if (!this.permissionGate(cmd.raw)) {
-        return `Error: command "${cmd.raw.split(' ')[0]}" not allowed.`;
+      if (!this.permissionGate(cmd.gate)) {
+        errors.add(`Error: command "${BashTool.#describeCommand(cmd)}" not allowed.`);
       }
     }
+    if (errors.size) return [...errors].join('\n');
 
     let summary = truncate(command.replaceAll('\n', '\\n'), 50);
     tool.message({ state: 'spin', summary });
@@ -147,41 +166,41 @@ class BashTool extends Tool {
     if (parsed.commands.length === 0) return null;
 
     const results = [];
+    const seen = new Set();
     for (const cmd of parsed.commands) {
-      const raw = cmd.raw;
+      const gate = cmd.gate;
 
-      if (!this.permissionGate(raw)) {
-        let hintMatch = this.toolHint(raw);
-        if (hintMatch) {
-          results.push({
-            message: `Error: command "${raw.split(' ')[0]}" not allowed, use "${hintMatch.hint}" tool instead`
-          });
-        } else {
-          results.push({
-            message: `Error: command "${raw.split(' ')[0]}" not allowed.`
-          });
+      if (!this.permissionGate(gate)) {
+        const name = BashTool.#describeCommand(cmd);
+        const hintMatch = this.toolHint(gate);
+        const message = hintMatch
+          ? `Error: command "${name}" not allowed, use "${hintMatch.hint}" tool instead`
+          : `Error: command "${name}" not allowed.`;
+        if (!seen.has(message)) {
+          seen.add(message);
+          results.push({ message });
         }
         continue;
       }
 
       // Readonly commands skip permission prompts entirely, unless they have write redirects
-      const isReadonly = BashTool.SAFE_BASH_CMDS.some(({ pattern, readonly }) => {
-        if (pattern.endsWith('*')) {
-          return raw.startsWith(pattern.substring(0, pattern.length - 1)) && readonly;
-        }
-        return raw === pattern && readonly;
-      });
+      const isReadonly = BashTool.SAFE_BASH_CMDS.some(({ pattern, readonly }) =>
+        readonly && BashTool.#matchesPattern(pattern, gate));
       if (isReadonly && !parseBash.hasWriteRedirects(cmd)) continue;
 
-      const tokens = cmd.tokens;
-      let [ cmdName, second, ...rem ] = tokens;
-      let scope = second?.startsWith('-') ? cmdName : (cmdName + ' ' + second);
-      let parents = second
-        ? [ cmdName + '*', cmdName + ' ' + second + '*' ].reverse()
-        : [ cmdName + '*' ];
+      // Scope = command + subcommand when known (e.g. 'git commit'),
+      // otherwise just the command name. Parents narrow from there:
+      // 'git commit' -> 'git commit*' -> 'git*', so users can approve
+      // exactly one subcommand or the whole program.
+      const name = cmd.command;
+      const hasSub = cmd.subcommand && parseBash.subcommands.has(name);
+      const scope = hasSub ? `${name} ${cmd.subcommand}` : name;
+      const parents = hasSub
+        ? [ `${name} ${cmd.subcommand}*`, `${name}*` ]
+        : [ `${name}*` ];
 
       results.push({
-        scope: raw,
+        scope: gate,
         parents: parents
       });
     }

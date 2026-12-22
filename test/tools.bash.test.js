@@ -36,6 +36,58 @@ test('permissionGate rejects head/tail', (t) => {
   t.assert.equal(bashTool.permissionGate('tail -10 file.txt'), false);
 });
 
+test('permissionGate requires word boundaries after wildcard prefixes', (t) => {
+  t.assert.ok(bashTool.permissionGate('node'));
+  t.assert.ok(bashTool.permissionGate('node --check src/foo.js'));
+  t.assert.equal(bashTool.permissionGate('nodebad --check x'), false);
+  t.assert.equal(bashTool.permissionGate('nodebadthing'), false);
+});
+
+test('permissionGate: "git log *" matches bare "git log" but not "git logger"', (t) => {
+  t.assert.ok(bashTool.permissionGate('git log'));
+  t.assert.ok(bashTool.permissionGate('git log --oneline -5'));
+  t.assert.equal(bashTool.permissionGate('git logger'), false);
+});
+
+test('permissionGate: exact patterns unaffected', (t) => {
+  t.assert.ok(bashTool.permissionGate('pwd'));
+  t.assert.equal(bashTool.permissionGate('pwdx'), false);
+});
+
+// ===== permissions() Scope Tests =====
+test('permissions() derives scopes from subcommands', (t) => {
+  const perms = bashTool.permissions({ command: 'git commit -m "VIBE: thing"' });
+  assert.ok(perms && perms.length === 1);
+  t.assert.strictEqual(perms[0].scope, 'git commit -m VIBE: thing');
+  t.assert.deepStrictEqual(perms[0].parents, ['git commit*', 'git*']);
+});
+
+test('permissions() node -e scopes to node with node* parent', (t) => {
+  const perms = bashTool.permissions({ command: 'node -e "console.log(1)"' });
+  assert.ok(perms && perms.length === 1);
+  t.assert.strictEqual(perms[0].scope, 'node -e console.log(1)');
+  t.assert.deepStrictEqual(perms[0].parents, ['node*']);
+});
+
+test('permissions() readonly command with no write redirect skips prompting', (t) => {
+  t.assert.strictEqual(bashTool.permissions({ command: 'echo hello' }), null);
+});
+
+test('permissions() non-readonly non-compound command scopes to bare command', (t) => {
+  const perms = bashTool.permissions({ command: 'sqlite3 test.db' });
+  assert.ok(perms && perms.length === 1);
+  t.assert.strictEqual(perms[0].scope, 'sqlite3 test.db');
+  t.assert.deepStrictEqual(perms[0].parents, ['sqlite3*']);
+});
+
+test('permissions() dedupes repeated denials and truncates long names', (t) => {
+  const long = 'x'.repeat(80);
+  const perms = bashTool.permissions({ command: `rm ${long} && rm ${long}` });
+  t.assert.strictEqual(perms.length, 1);
+  t.assert.ok(perms[0].message.startsWith('Error: command "rm" not allowed'));
+  t.assert.ok(!perms[0].message.includes('x'.repeat(41)));
+});
+
 // ===== Tool Hint Tests =====
 test('Tool hints for cat commands suggest read tool', (t) => {
   const hintMatch = BashTool.TOOL_HINTS.find(({ pattern }) => {
@@ -116,9 +168,18 @@ test('permissionGate does not allow commands outside user scopes and built-in li
 });
 
 test('handler executes command from user scopes', async (t) => {
-  // Use a safe, no-op command to avoid side effects
+  // Use a safe, no-op command to avoid side effects.
+  // Poll instead of relying on a single resolve: the handler's promise
+  // resolves from spawnStream's onExit, which can race child exit under
+  // load (the sibling stderr flake had the same signature).
   const bashTool = new BashTool({ userScopes: new Map([['echo hello', true]]) });
-  const result = await bashTool.handler({ command: 'echo hello' }, bashTool);
+  let result = '';
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    result = await bashTool.handler({ command: 'echo hello' }, bashTool);
+    if (result.includes('hello')) return;
+    await new Promise(r => setTimeout(r, 25));
+  }
   t.assert.ok(result.includes('hello'));
 });
 
