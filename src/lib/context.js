@@ -10,12 +10,10 @@ const CONTEXT_CONFIGS = {
     tool_output_limit: 20,
     tool_line_limit: 256,
     budget: {
-      system_prompt: (1 / 8),
       injection: (1 / 8),
       reserved: (1 / 5)
     },
     layers: {
-      system_prompt: { soft: true },
       chat_score: { threshold: 0.2 },
       tool_error: { disable: true },
       tool_age: { disable: true },
@@ -30,12 +28,10 @@ const CONTEXT_CONFIGS = {
     tool_output_limit: 20,
     tool_line_limit: 256,
     budget: {
-      system_prompt: (1 / 8),
       injection: (1 / 8),
       reserved: (1 / 5)
     },
     layers: {
-      system_prompt: { soft: true },
       chat_score: { threshold: 0.25, saturation: 0.7 },
       tool_error: { ttl: 0, hint_ttl: 3, user_turns: 1 }, // "hint"-type errors get more TTL
       tool_age: { ttl: 0, user_turns: 3 },
@@ -50,12 +46,10 @@ const CONTEXT_CONFIGS = {
     tool_output_limit: 20,
     tool_line_limit: 256,
     budget: {
-      system_prompt: (1 / 8),
       injection: (1 / 16),
       reserved: (1 / 5)
     },
     layers: {
-      system_prompt: { soft: true }, // Enable section-based trimming if possible
       chat_score: { threshold: 0.4 },
       tool_error: { ttl: 0, user_turns: 1 }, // Remove tool errors from previous turns
       tool_age: { ttl: 0, user_turns: 2 }, // Remove tool responses older than the previous turn; suggested ttl: 10 (calls per tool name to keep)
@@ -70,12 +64,10 @@ const CONTEXT_CONFIGS = {
     tool_output_limit: 20,
     tool_line_limit: 256,
     budget: {
-      system_prompt: (ctx) => 500 * (1 + Math.floor(ctx / 2000)),
       injection: (ctx) => 200 + (50 * Math.floor(ctx / 2000)),
       reserved: (1 / 3)
     },
     layers: {
-      system_prompt: { soft: false }, // No section-based trimming, only hard truncation
       chat_score: { threshold: 0.5 }, // Cull messages with importance scores < 0.6
       tool_error: { ttl: 3, user_turns: 0 }, // Remove tool errors more than 3 tool calls old this turn
       tool_age: { ttl: 0, user_turns: 1 }, // Remove all tool responses after this turn
@@ -88,7 +80,6 @@ const CONTEXT_CONFIGS = {
 
 class Context {
   static BASE_LAYER_CONFIG = {
-    system_prompt: { disable: false, user_turns: 0, soft: true },
     chat_score: { disable: false, user_turns: 3, min_messages: 20, threshold: 0 },
     tool_error: { disable: false, user_turns: 1, ttl: 0, hint_ttl: 0 },
     // tool_age ttl counts individual calls per tool name (newest kept, older

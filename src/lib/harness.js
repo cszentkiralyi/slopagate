@@ -246,7 +246,6 @@ class Harness {
         layers: [
           'chat_summary',
           'ephemeral',
-          //'system_prompt',
           'tool_age',
           'tool_error',
           'tool_length',
@@ -760,7 +759,6 @@ class Harness {
     // Fork from master context (never compacted) to ensure all forks originate from master
     let ctx = await this.session.context.fork({
       layers: [
-          //'system_prompt',
           'chat_summary',
           'ephemeral',
           'tool_age',
