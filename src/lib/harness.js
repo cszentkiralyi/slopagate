@@ -26,6 +26,7 @@ const MemoryTool = require('../tools/memory.js');
 const ActivateSkillTool = require('../tools/activate-skill.js');
 const TodoTool = require('../tools/todo.js');
 const Agent = require('../lib/agent.js');
+const NarrationPlugin = require('./plugins/narrate.js');
 
 class Harness {
   static TOOL_TIMEOUT = 15 * 1000;
@@ -290,6 +291,13 @@ class Harness {
       abortController: null
     });
     
+    // Proto-plugin: nudges the model to narrate after long silent
+    // stretches of successful tool calls (see lib/plugins/narrate.js).
+    if (this.config.get('narration_plugin', true)) {
+      this.plugins = this.plugins || [];
+      this.plugins.push(new NarrationPlugin({ nudge: (msg) => this.nudge(msg) }));
+    }
+
     // Register hook handler to persist messages to session context
     Hooks.on('before_message_add', (message) => {
       // Skip messages with falsy content
