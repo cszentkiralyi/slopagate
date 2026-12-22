@@ -398,14 +398,16 @@ class Program {
       { path: path.join(this.config.get('slop_dir'), 'memory/MEMORY.md'), label: '.slop/memory' }
     ];
     let memoryLoaded = false;
-    for (let { path: memPath, label } of memoryPaths) {
-      try {
-        let memoryContent = fsSync.readFileSync(memPath, { encoding: 'utf-8' });
-        if (promptDoc) {
-          promptDoc.setSubPrompt('MEMORY', new PromptDoc(memoryContent));
-        }
-        memoryLoaded = true;
-      } catch (err) { /* don't care */ }
+    if (this.config.get('memory')) {
+      for (let { path: memPath, label } of memoryPaths) {
+        try {
+          let memoryContent = fsSync.readFileSync(memPath, { encoding: 'utf-8' });
+          if (promptDoc) {
+            promptDoc.setSubPrompt('MEMORY', new PromptDoc(memoryContent));
+          }
+          memoryLoaded = true;
+        } catch (err) { /* don't care */ }
+      }
     }
     if (memoryLoaded) {
       this.interface.addMessage({
