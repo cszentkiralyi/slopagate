@@ -67,6 +67,40 @@ function firstDivergentIndex(preTurn, forked) {
   return i;
 }
 
+// Token-weighted fraction of the pre-turn SUFFIX (most recent messages,
+// i.e. the most relevant) preserved by compaction, measured two ways:
+//   - identical: fraction of suffix tokens still at the same position
+//   - retained:  identical + fraction whose content survived even though its
+//     position shifted (earlier messages were dropped above it)
+// Only the PRE-TURN history counts; this turn's new messages are excluded,
+// so appending ABCD on top of ABC is 100% preserved.
+function suffixRetention(preTurn, forked, changedFrom) {
+  // Suffix = the pre-turn message history only. This turn's new messages
+  // (appended after the fork) are excluded by comparing against preTurn.
+  const n = preTurn.length;
+  const key = (m) => `${m.role}\u0000${JSON.stringify(m.content ?? null)}`;
+  const forkedKeys = forked.map(key);
+  let total = 0, identical = 0, retained = 0;
+  for (let i = changedFrom; i < n; i++) {
+    const m = preTurn[i];
+    const tk = m.tokenCount || Context.estimate(m.content);
+    total += tk;
+    if (forkedKeys[i] === key(m)) {
+      // Unchanged at the same position.
+      identical += tk;
+      continue;
+    }
+    // Shifted survivor (same role + content present somewhere in the fork):
+    // compaction dropped earlier messages, so this one's position moved but
+    // its content survived.
+    const at = forkedKeys.indexOf(key(m));
+    if (at !== -1 && forkedKeys.lastIndexOf(key(m)) === at) retained += tk;
+    // else: dropped or content replaced (e.g. placeholdered) -> lost.
+  }
+  return { total, identical: total ? identical / total : 1,
+    retained: total ? (retained + identical) / total : 1 };
+}
+
 const pct = (x) => `${(100 * x).toFixed(1)}%`;
 
 function bar(frac, width = 30) {
@@ -153,6 +187,9 @@ async function main() {
       layers: LAYERS,
       summarize: async () => 'Summary' // not needed: replay treats summaries as pre-existing
     });
+    // History as the model sees it after compaction but BEFORE this turn's
+    // new messages are appended — the suffix we measure preservation against.
+    const compacted = forked.messages;
     forked.add(...slice);
     const postEst = forked.estimates;
 
@@ -163,7 +200,7 @@ async function main() {
     // Token-weighted: fraction of pre-turn tokens up to the first divergent
     // message. A rewritten 5k-token tool result counts far more than a
     // dropped 20-token message, matching how compaction budget works.
-    const preTurn = prevForked ? prevForked.messages : master.messages.slice(0, to);
+    const preTurn = prevForked ? prevForked.messages : master.messages.slice(0, from);
     const changedFrom = firstDivergentIndex(preTurn, forked.messages);
     prevForked = forked;
     // Token-weighted prefix: fraction of pre-turn tokens that survived
@@ -173,6 +210,7 @@ async function main() {
     const preTokens = msgTokens(preTurn);
     const survivedTokens = msgTokens(preTurn.slice(0, changedFrom));
     const destabilized = preTokens ? 1 - survivedTokens / preTokens : 0;
+    const suffix = suffixRetention(preTurn, compacted, changedFrom);
 
     stats.windows.push({
       turn: t,
@@ -187,6 +225,8 @@ async function main() {
       forked_count: forked.messages.length,
       changed_from: changedFrom,
       destabilized_pct: destabilized,
+      suffix_identical_pct: suffix.identical,
+      suffix_retained_pct: suffix.retained,
       reached: Object.fromEntries(PERCENTS.map((p) =>
         [`reaches_${Math.round(p * 100)}`, destabilized >= p]))
     });
@@ -215,7 +255,10 @@ async function main() {
         const k = `reaches_${Math.round(p * 100)}`;
         return `${Math.round(p * 100)}%:${w.reached[k] ? 'Y' : 'n'}`;
       }).join(' ');
-      out.push(`  turn ${String(w.turn).padStart(3)}  +${String(w.added_tokens).padStart(7)} tok  pre ${pct(w.pre_saturation).padStart(6)} -> post ${pct(w.post_saturation).padStart(6)}  unstable ${pct(w.destabilized_pct).padStart(6)}  ${reach}`);
+      const sfx = w.suffix_identical_pct !== undefined
+        ? `  sfx kept ${pct(w.suffix_retained_pct).padStart(6)} (ident ${pct(w.suffix_identical_pct).padStart(6)})`
+        : '';
+      out.push(`  turn ${String(w.turn).padStart(3)}  +${String(w.added_tokens).padStart(7)} tok  pre ${pct(w.pre_saturation).padStart(6)} -> post ${pct(w.post_saturation).padStart(6)}  unstable ${pct(w.destabilized_pct).padStart(6)}  ${reach}${sfx}`);
     }
     out.push('');
     for (const p of PERCENTS) {
@@ -224,6 +267,12 @@ async function main() {
       out.push(`  reaches ${Math.round(p * 100)}% back: ${pct(rate)} of turns`);
     }
     out.push('');
+
+    const withSuffix = stats.windows.filter((w) => w.suffix_retained_pct !== undefined);
+    if (withSuffix.length) {
+      const avg = (k) => withSuffix.reduce((s, w) => s + w[k], 0) / withSuffix.length;
+      out.push(`  avg suffix preserved: ${pct(avg('suffix_retained_pct'))} retained, ${pct(avg('suffix_identical_pct'))} byte-identical`);
+    }
 
     const kept = stats.windows.filter((w) => w.pre_msg_tokens > 0);
     if (kept.length) {

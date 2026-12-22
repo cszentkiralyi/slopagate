@@ -180,30 +180,30 @@ class Context {
       summarize: opts?.summarize ?? (async () => 'Summary')
     }, saturation = this.estimates.saturation,
       verbatim, n_layer, layer, i, u, m, r, s;
-    // Hysteresis: layers may only fire between the high and low watermarks
-    // (per-aggression config.high_saturation / config.low_saturation,
-    // defaulting to the target saturation). Running below the low watermark
-    // is a no-op, so a compaction that doesn't get us all the way down
-    // doesn't re-fire on every subsequent tool call.
     const high_watermark = CONTEXT_CONFIGS[this.aggression_level].high_saturation
-        ?? this.budget.target_saturation ?? 0.85,
+        ?? Infinity,
       low_watermark = CONTEXT_CONFIGS[this.aggression_level].low_saturation
         ?? this.budget.target_saturation ?? 0.7;
-    //Logger.log(`compact: Starting with ${this.messages.length} messages`);
-    for (n_layer of layers) {
-      if (!(layer = Layers[n_layer])) continue;
-      arg.config = this.getLayerConfig(n_layer);
-      if (arg.config.disable) continue;
-      // Recompute saturation after each layer so later layers see the effect
-      // of earlier ones instead of a stale pre-compaction number.
-      saturation = (Context.estimate(Context.transcript(arg.messages))
-        + (this.budget.reserved || 0)) / this.config.get('context_window');
-      if (saturation > high_watermark) continue; // not time to compact yet
-      if (saturation <= low_watermark) break;    // enough — stop before further prefix rewrites
-      if (saturation < (arg.config.saturation || 0)) continue;
-      if (arg.messages.length < (arg.config.min_messages || 0)) continue;
-      const beforeHash = Context.hash(arg.messages);
-      verbatim = null, r = null;
+    // Hysteresis: when configured, the high watermark gates ENTRY into the
+    // stack once, so we don't re-enter and rewrite the prefix on every tool
+    // call. Mid-stack we only stop at the low watermark, so a deep overflow
+    // still gets culled all the way through (and chat_score can drop ancient
+    // messages). Unconfigured levels keep the pre-hysteresis behavior.
+    const hysteresis = CONTEXT_CONFIGS[this.aggression_level].high_saturation != null;
+    if (!hysteresis || this.estimates.saturation >= high_watermark) {
+      for (n_layer of layers) {
+        if (!(layer = Layers[n_layer])) continue;
+        arg.config = this.getLayerConfig(n_layer);
+        if (arg.config.disable) continue;
+        // Recompute saturation after each layer so later layers see the
+        // effect of earlier ones instead of a stale pre-compaction number.
+        saturation = (Context.estimate(Context.transcript(arg.messages))
+          + (this.budget.reserved || 0)) / this.config.get('context_window');
+        if (hysteresis && saturation <= low_watermark) break; // enough — stop before further prefix rewrites
+        if (saturation < (arg.config.saturation || 0)) continue;
+        if (arg.messages.length < (arg.config.min_messages || 0)) continue;
+        const beforeHash = Context.hash(arg.messages);
+        verbatim = null, r = null;
       // tool_age replaces culled tool content IN PLACE (preserving count),
       // so it needs the full conversation; the user_turns split below is
       // skipped for it and the tail is never detached.
@@ -251,6 +251,7 @@ class Context {
         }
       }
       Object.assign(arg, (r || undefined));
+    }
     }
     this.messages = arg.messages;
     this.system_prompt = arg.system_prompt;
