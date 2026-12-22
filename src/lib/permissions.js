@@ -178,14 +178,21 @@ class Permissions {
     for (const [tool, entries] of Object.entries(data || {})) {
       if (Array.isArray(entries)) {
         for (const entry of entries) {
-          if (entry.scope != null) {
-            let scopeMap = p.#tree.get(tool);
-            if (!scopeMap) {
-              scopeMap = new Map();
-              p.#tree.set(tool, scopeMap);
-            }
-            scopeMap.set(entry.scope, entry.verdict);
+          if (entry.scope == null) continue;
+          // Config verdicts are strings: 'allow' -> true, 'deny' -> false,
+          // 'prompt' (or anything unknown) -> no verdict, defer to prompt path.
+          const verdict = entry.verdict === true || entry.verdict === 'allow'
+            ? true
+            : entry.verdict === false || entry.verdict === 'deny'
+              ? false
+              : null;
+          if (verdict === null) continue;
+          let scopeMap = p.#tree.get(tool);
+          if (!scopeMap) {
+            scopeMap = new Map();
+            p.#tree.set(tool, scopeMap);
           }
+          scopeMap.set(entry.scope, verdict);
         }
       }
     }
