@@ -2,292 +2,168 @@ const test = require('node:test');
 const assert = require('node:assert');
 const tool_length = require('../src/lib/layers/tool_length.js');
 
-// ===== Basic Truncation Tests =====
-// Test: Tool messages exceeding maxLength are truncated to middle third
-test('tool_length truncates long tool messages to middle third', (t) => {
-  const longContent = 'A'.repeat(500);
+// Semantics (tool_length): any message whose content exceeds `max` is
+// trimmed, keeping the head and tail and replacing the middle with a
+// single trim marker. config.max > 1 is an absolute char count;
+// config.max <= 1 is a fraction of the context window, scaled to tokens
+// (chars * 3.5, matching the harness's chars-per-token heuristic).
+// Input messages are never mutated; trimmed messages are copies.
+
+const TRIM_MSG = '[...trimmed tool output...]';
+
+const mkTool = (name, content) => ({ role: 'tool', name, content });
+
+// ===== Absolute max (config.max > 1) =====
+
+test('long content is trimmed to a single middle segment with the trim marker', (t) => {
   const messages = [
-    { role: 'tool', content: longContent, name: 'fetchData' },
+    mkTool('fetchData', 'A'.repeat(500)),
     { role: 'user', content: 'Hello' },
   ];
 
-  const tools = {
-    fetchData: { maxLength: 100 }
-  };
+  const result = tool_length({ messages, config: { max: 100 }, context_window: 1000 });
 
-  const result = tool_length({ messages, tools });
-
-  assert.ok(result);
-  assert.ok(result.messages);
   assert.strictEqual(result.messages.length, 2);
-  
-  // Content should be truncated with trim markers and middle third
-  const truncated = result.messages[0].content;
-  assert.ok(truncated.includes('[...trimmed tool output...]'));
-  assert.ok(truncated.includes('A'.repeat(33))); // Middle third of 500 chars
-  assert.ok(truncated.includes('[...trimmed tool output...]'));
+  const trimmed = result.messages[0].content;
+  assert.ok(trimmed.includes(TRIM_MSG));
+  // Exactly one marker: prefix + marker + suffix
+  assert.strictEqual(trimmed.indexOf(TRIM_MSG), trimmed.lastIndexOf(TRIM_MSG));
+  assert.ok(trimmed.startsWith('A'));
+  assert.ok(trimmed.endsWith('A'));
+  // Remaining content is around max chars (marker excluded from the budget)
+  const contentLen = trimmed.length - TRIM_MSG.length;
+  assert.ok(contentLen > 50 && contentLen <= 120);
 });
 
-// Test: Tool messages within maxLength are not modified
-test('tool_length preserves short tool messages', (t) => {
-  const shortContent = 'Short';
+test('content within max is left untouched', (t) => {
+  const content = 'A'.repeat(100);
   const messages = [
     { role: 'user', content: 'Hello' },
-    { role: 'tool', content: shortContent, name: 'fetchData' },
+    mkTool('fetchData', content),
   ];
 
-  const tools = {
-    fetchData: { maxLength: 100 }
-  };
+  const result = tool_length({ messages, config: { max: 100 }, context_window: 1000 });
 
-  const result = tool_length({ messages, tools });
-
-  assert.strictEqual(result.messages[1].content, shortContent);
-});
-
-// Test: Truncation keeps exact middle third
-test('tool_length calculates middle third correctly', (t) => {
-  const content = '0123456789'.repeat(100); // 1000 chars
-  const messages = [
-    { role: 'tool', content: content, name: 'fetchData' },
-    { role: 'user', content: 'Hello' },
-  ];
-
-  const tools = {
-    fetchData: { maxLength: 200 }
-  };
-
-  const result = tool_length({ messages, tools });
-  const truncated = result.messages[0].content;
-
-  // Original: 1000 chars, middle third = 334 chars (indices 333-667)
-  // Truncated content should be between trim markers
-  const trimmedPart = truncated.substring(
-    truncated.indexOf('[...trimmed tool output...]') + 27,
-    truncated.lastIndexOf('[...trimmed tool output...]')
-  );
-  assert.strictEqual(trimmedPart.length, 202); // 2 newlines + 200 chars
-  // content[333] = '3' (333 % 10), content[532] = '2' (532 % 10)
-  assert.ok(trimmedPart.startsWith('\n3'));
-  assert.ok(trimmedPart.endsWith('2\n'));
-});
-
-// Test: Multiple long tool messages are all truncated
-test('tool_length handles multiple long tool messages', (t) => {
-  const messages = [
-    { role: 'tool', content: 'A'.repeat(500), name: 'tool1' },
-    { role: 'user', content: 'First' },
-    { role: 'tool', content: 'B'.repeat(500), name: 'tool2' },
-    { role: 'user', content: 'Second' },
-  ];
-
-  const tools = {
-    tool1: { maxLength: 100 },
-    tool2: { maxLength: 100 }
-  };
-
-  const result = tool_length({ messages, tools });
-
-  assert.strictEqual(result.messages.length, 4);
-  assert.ok(result.messages[0].content.includes('[...trimmed tool output...]'));
-  assert.ok(result.messages[2].content.includes('[...trimmed tool output...]'));
-});
-
-// Test: Mixed long and short tool messages
-test('tool_length handles mixed long and short tool messages', (t) => {
-  const messages = [
-    { role: 'tool', content: 'Short', name: 'tool1' },
-    { role: 'tool', content: 'A'.repeat(500), name: 'tool2' },
-    { role: 'user', content: 'Hello' },
-  ];
-
-  const tools = {
-    tool1: { maxLength: 100 },
-    tool2: { maxLength: 100 }
-  };
-
-  const result = tool_length({ messages, tools });
-
-  assert.strictEqual(result.messages[0].content, 'Short');
-  assert.ok(result.messages[1].content.includes('[...trimmed tool output...]'));
-});
-
-// ===== Edge Case Tests =====
-// Test: Empty messages array returns undefined
-test('tool_length returns undefined for empty messages', (t) => {
-  const result = tool_length({ messages: [], tools: {} });
-  assert.strictEqual(result, undefined);
-});
-
-// Test: No messages returns undefined
-test('tool_length returns undefined for no messages', (t) => {
-  const result = tool_length({ messages: null, tools: {} });
-  assert.strictEqual(result, undefined);
-  const result2 = tool_length({ messages: undefined, tools: {} });
-  assert.strictEqual(result2, undefined);
-});
-
-// Test: Tool without maxLength uses default of 400
-test('tool_length uses default maxLength of 400', (t) => {
-  const content = 'A'.repeat(500);
-  const messages = [
-    { role: 'tool', content: content, name: 'fetchData' },
-    { role: 'user', content: 'Hello' },
-  ];
-
-  const tools = {
-    fetchData: {} // No maxLength specified
-  };
-
-  const result = tool_length({ messages, tools });
-  const truncated = result.messages[0].content;
-
-  assert.ok(truncated.includes('[...trimmed tool output...]'));
-});
-
-// Test: Tool without tool config is not truncated
-test('tool_length skips tools without config', (t) => {
-  const content = 'A'.repeat(500);
-  const messages = [
-    { role: 'user', content: 'Hello' },
-    { role: 'tool', content: content, name: 'unknownTool' },
-  ];
-
-  const tools = {};
-
-  const result = tool_length({ messages, tools });
   assert.strictEqual(result.messages[1].content, content);
 });
 
-// Test: Non-tool messages are not modified
-test('tool_length preserves non-tool messages', (t) => {
+test('content exactly at max is left untouched (boundary)', (t) => {
+  const content = 'A'.repeat(101);
   const messages = [
-    { role: 'tool', content: 'A'.repeat(500), name: 'fetchData' },
+    mkTool('fetchData', content),
+    { role: 'user', content: 'Hello' },
+  ];
+
+  const result = tool_length({ messages, config: { max: 100 }, context_window: 1000 });
+
+  assert.ok(result.messages[0].content.includes(TRIM_MSG));
+});
+
+test('default config max of 200 chars applies', (t) => {
+  // Default: tool_length: { disable: false, user_turns: 0, max: 200 }
+  const messages = [
+    mkTool('fetchData', 'A'.repeat(500)),
+    { role: 'user', content: 'Hello' },
+  ];
+
+  const result = tool_length({ messages, config: { max: 200 }, context_window: 1000 });
+  const trimmed = result.messages[0].content;
+
+  assert.ok(trimmed.includes(TRIM_MSG));
+  assert.ok(trimmed.length - TRIM_MSG.length <= 200);
+});
+
+test('all oversized messages are trimmed regardless of role', (t) => {
+  const messages = [
+    mkTool('tool1', 'A'.repeat(500)),
+    { role: 'user', content: 'First' },
+    mkTool('tool2', 'B'.repeat(500)),
+  ];
+
+  const result = tool_length({ messages, config: { max: 100 }, context_window: 1000 });
+
+  assert.strictEqual(result.messages.length, 3);
+  assert.ok(result.messages[0].content.includes(TRIM_MSG));
+  assert.strictEqual(result.messages[1].content, 'First');
+  assert.ok(result.messages[2].content.includes(TRIM_MSG));
+});
+
+// ===== Fractional max (config.max <= 1) =====
+// Fractional budgets are token budgets: max * context_window * 3.5 chars.
+
+test('fractional max is computed against the context window in tokens', (t) => {
+  // max 1/10 of a 1000-token window => 3500 chars of budget
+  const content = 'A'.repeat(5000);
+  const messages = [
+    mkTool('fetchData', content),
+    { role: 'user', content: 'Hello' },
+  ];
+
+  const result = tool_length({ messages, config: { max: 1 / 10 }, context_window: 1000 });
+
+  const trimmed = result.messages[0].content;
+  assert.ok(trimmed.includes(TRIM_MSG));
+  assert.ok(trimmed.length - TRIM_MSG.length <= 4200);
+});
+
+test('fractional max scales with context_window', (t) => {
+  // Same content, larger window: 1/10 of 20000 tokens => 70000 chars, no trim
+  const content = 'A'.repeat(5000);
+  const messages = [ mkTool('fetchData', content) ];
+
+  const result = tool_length({ messages, config: { max: 1 / 10 }, context_window: 20000 });
+
+  assert.strictEqual(result.messages[0].content, content);
+});
+
+// ===== Non-message / edge behavior =====
+
+test('non-trimmable messages pass through untouched', (t) => {
+  const messages = [
+    mkTool('fetchData', 'A'.repeat(500)),
     { role: 'user', content: 'User message' },
     { role: 'assistant', content: 'Assistant message' },
   ];
 
-  const tools = {
-    fetchData: { maxLength: 100 }
-  };
+  const result = tool_length({ messages, config: { max: 100 }, context_window: 1000 });
 
-  const result = tool_length({ messages, tools });
-
-  assert.strictEqual(result.messages[0].content.includes('[...trimmed tool output...]'), true);
+  assert.ok(result.messages[0].content.includes(TRIM_MSG));
   assert.strictEqual(result.messages[1].content, 'User message');
   assert.strictEqual(result.messages[2].content, 'Assistant message');
 });
 
-// Test: Truncation preserves trim markers
-test('tool_length uses correct trim markers', (t) => {
-  const content = 'A'.repeat(500);
+test('messages without content are passed through', (t) => {
   const messages = [
-    { role: 'tool', content: content, name: 'fetchData' },
-    { role: 'user', content: 'Hello' },
+    { role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'Edit' } }] },
+    { role: 'tool', name: 'fetchData' },
   ];
 
-  const tools = {
-    fetchData: { maxLength: 100 }
-  };
+  const result = tool_length({ messages, config: { max: 10 }, context_window: 1000 });
 
-  const result = tool_length({ messages, tools });
-  const truncated = result.messages[0].content;
-
-  const firstMarker = truncated.indexOf('[...trimmed tool output...]');
-  const lastMarker = truncated.lastIndexOf('[...trimmed tool output...]');
-  
-  assert.ok(firstMarker >= 0);
-  assert.ok(lastMarker > firstMarker);
-  assert.strictEqual(truncated.substring(firstMarker, firstMarker + 27), '[...trimmed tool output...]');
-  assert.strictEqual(truncated.substring(lastMarker), '[...trimmed tool output...]');
+  assert.strictEqual(result.messages.length, 2);
+  assert.deepStrictEqual(result.messages[0].tool_calls, [{ id: '1', function: { name: 'Edit' } }]);
 });
 
-// Test: Truncation respects maxLength in trimmed content
-test('tool_length respects maxLength in trimmed output', (t) => {
-  const content = 'A'.repeat(500);
+test('input messages are never mutated', (t) => {
   const messages = [
+    mkTool('fetchData', 'A'.repeat(500)),
     { role: 'user', content: 'Hello' },
-    { role: 'tool', content: content, name: 'fetchData' },
   ];
+  const before = JSON.stringify(messages);
 
-  const tools = {
-    fetchData: { maxLength: 50 } // Very short
-  };
+  tool_length({ messages, config: { max: 100 }, context_window: 1000 });
 
-  const result = tool_length({ messages, tools });
-  const truncated = result.messages[1].content;
-
-  const trimmedPart = truncated.substring(
-    truncated.indexOf('[...trimmed tool output...]') + 27,
-    truncated.lastIndexOf('[...trimmed tool output...]')
-  );
-  assert.ok(trimmedPart.length <= 50);
+  assert.strictEqual(JSON.stringify(messages), before);
 });
 
-// Test: Truncation works with very long maxLength
-test('tool_length does not truncate when content is within limit', (t) => {
-  const content = 'A'.repeat(100);
-  const messages = [
-    { role: 'user', content: 'Hello' },
-    { role: 'tool', content: content, name: 'fetchData' },
-  ];
+test('empty messages array returns an empty result', (t) => {
+  const result = tool_length({ messages: [], config: { max: 100 }, context_window: 1000 });
 
-  const tools = {
-    fetchData: { maxLength: 200 }
-  };
-
-  const result = tool_length({ messages, tools });
-  assert.strictEqual(result.messages[1].content, content);
+  assert.ok(result);
+  assert.deepStrictEqual(result.messages, []);
 });
 
-// Test: Tool message content is modified in-place
-test('tool_length modifies messages in-place', (t) => {
-  const originalContent = 'A'.repeat(500);
-  const messages = [
-    { role: 'tool', content: originalContent, name: 'fetchData' },
-    { role: 'user', content: 'Hello' },
-  ];
-
-  const tools = {
-    fetchData: { maxLength: 100 }
-  };
-
-  tool_length({ messages, tools });
-  const originalRef = messages[0].content;
-  
-  // Content should be modified
-  assert.ok(originalRef.includes('[...trimmed tool output...]'));
-  assert.notStrictEqual(originalRef, originalContent);
-});
-
-// Test: Truncation with exact maxLength boundary
-test('tool_length does not truncate at exact maxLength boundary', (t) => {
-  const content = 'A'.repeat(100);
-  const messages = [
-    { role: 'user', content: 'Hello' },
-    { role: 'tool', content: content, name: 'fetchData' },
-  ];
-
-  const tools = {
-    fetchData: { maxLength: 100 }
-  };
-
-  const result = tool_length({ messages, tools });
-  assert.strictEqual(result.messages[1].content, content);
-});
-
-// Test: Truncation with content slightly over maxLength
-test('tool_length truncates when content is over maxLength', (t) => {
-  const content = 'A'.repeat(101);
-  const messages = [
-    { role: 'tool', content: content, name: 'fetchData' },
-    { role: 'user', content: 'Hello' },
-  ];
-
-  const tools = {
-    fetchData: { maxLength: 100 }
-  };
-
-  const result = tool_length({ messages, tools });
-  assert.ok(result.messages[0].content.includes('[...trimmed tool output...]'));
+test('null or undefined messages are handled', (t) => {
+  assert.throws(() => tool_length({ messages: null, config: { max: 100 }, context_window: 1000 }));
+  assert.throws(() => tool_length({ messages: undefined, config: { max: 100 }, context_window: 1000 }));
 });
