@@ -6,7 +6,7 @@ test('Context.fork with tool_age layer culls old tool results', async (t) => {
   // tool_age counts tool occurrences (not turns). With ttl=1, only the 
   // first tool result seen (newest, since we iterate backwards) survives.
   const ctx = new Context({
-    tools: { fetchData: { ttl: 1 } },
+    layer_config: { tool_age: { ttl: 1, disable: false } },
     messages: [
       { role: 'user', content: 'Start' },
       { role: 'assistant', content: 'ok' },

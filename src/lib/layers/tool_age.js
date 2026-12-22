@@ -1,32 +1,39 @@
 const { Logger } = require('../../util.js');
 
+const PLACEHOLDER = 'Old tool result content cleared';
+
+// Keeps the newest `config.ttl` tool results (counted per tool name,
+// iterating backwards from the end). Older tool results are replaced
+// IN PLACE with a placeholder so tool_call_id pairing with the
+// preceding assistant message is preserved. `ttl: 0` (or any falsy
+// value) disables culling entirely.
 const tool_age = ({ messages, config }) => {
-  let time, m, idx = null;
-  for (i = messages.length - 1; i >= 0; i--) {
-    if (!(m = messages[i]) || m.role !== 'tool') continue;
-    if (time == config.ttl) {
-      idx = i; 
-      break;
+  const ttl = config && config.ttl;
+  if (!ttl) return;
+
+  // Walk backwards counting per-tool occurrences; any tool message whose
+  // count exceeds ttl gets culled. Keep the message (with placeholder) so
+  // tool_call_id pairing is preserved.
+  const counts = {};
+  let new_messages = new Array(messages.length), culled = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg || msg.role !== 'tool') {
+      new_messages[i] = msg;
+      continue;
     }
-    time++;
-  }
-  if (idx) {
-    let ret = [], i;
-    for (i = 0; i <= idx;) {
-      if (!messages[i] || messages[i].role === 'tool')
-        continue;
-      if (messages[i].tool_calls) {
-        m = { ...(messages[i++]) };
-        delete m.tool_calls;
-        ret.push(m);
-      } else {
-        ret.push(messages[i++]);
-      }
+    const key = msg.name || '';
+    counts[key] = (counts[key] || 0) + 1;
+    if (counts[key] > ttl) {
+      culled++;
+      new_messages[i] = { ...msg, content: PLACEHOLDER };
+    } else {
+      new_messages[i] = msg;
     }
-    ret.push(...(messages.slice(idx + 1)));
-    return { messages: ret };
   }
-  return;
-}
+  if (!culled) return;
+  Logger.log(`tool_age: culled ${culled} tool result(s) past ttl=${ttl}`);
+  return { messages: new_messages };
+};
 
 module.exports = tool_age;

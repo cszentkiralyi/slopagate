@@ -2,136 +2,132 @@ const test = require('node:test');
 const assert = require('node:assert');
 const tool_age = require('../src/lib/layers/tool_age.js');
 
-// Test: Tool results outside TTL are deleted when iterating backwards from newest
-test('compaction removes tool results outside TTL window', (t) => {
-  // Messages array: oldest at index 0, newest at last index
-  // User messages define turn boundaries. Tool messages store which user turn they belong to.
-  // We iterate backwards from newest (last index) to oldest (first index)
-  // and delete tool content when distance from most recent user turn exceeds TTL
+// Semantics (tool_age 2.1): global config.ttl, counted per tool name
+// walking backwards from the newest message. The newest `ttl` results per
+// tool are kept verbatim; older ones are replaced IN PLACE with a
+// placeholder so message count and tool_call_id pairing are preserved.
+// ttl: 0 / falsy disables the layer.
+
+const PLACEHOLDER = 'Old tool result content cleared';
+
+const mkTool = (name, content) => ({ role: 'tool', name, content });
+
+test('culled tool results get a placeholder, newest ttl per tool kept', (t) => {
   const messages = [
-    { role: 'user', content: 'Hello', name: 'fetchData' },
-    { role: 'user', content: 'User request 1', name: 'fetchData' },
-    { role: 'user', content: 'User request 2', name: 'fetchData' },
-    { role: 'user', content: 'User request 3', name: 'fetchData' },
-    { role: 'tool', content: 'Tool result for turn1', name: 'fetchData' },
-    { role: 'tool', content: 'Tool result for turn2', name: 'fetchData' },
-    { role: 'tool', content: 'Tool result for turn3', name: 'fetchData' },
+    mkTool('fetchData', 'R0'),
+    mkTool('fetchData', 'R1'),
+    mkTool('fetchData', 'R2'),
+    mkTool('fetchData', 'R3'),
   ];
 
-  const tools = {
-    fetchData: { ttl: 1 } // Keep tool results within 1 user turn
-  };
-
-  const result = tool_age({ messages, tools, limits: {} });
-
-  // All tools should be kept since each tool is at distance 0 from its user turn
-  assert.strictEqual(result.messages.length, 7);
-});
-
-// Test: Tools older than TTL are deleted
-test('compaction deletes old tool results', (t) => {
-  const messages = [
-    { role: 'user', content: 'Hello', name: 'fetchData' },
-    { role: 'tool', content: 'Tool result for turn0', name: 'fetchData' },
-    { role: 'user', content: 'User 1', name: 'fetchData' },
-    { role: 'tool', content: 'Tool result for turn1', name: 'fetchData' },
-    { role: 'user', content: 'User 2', name: 'fetchData' },
-    { role: 'tool', content: 'Tool result for turn2', name: 'fetchData' },
-    { role: 'user', content: 'User 3', name: 'fetchData' },
-    { role: 'tool', content: 'Tool result for turn3', name: 'fetchData' },
-    { role: 'user', content: 'User 4', name: 'fetchData' },
-  ];
-
-  const tools = {
-    fetchData: { ttl: 2 } // Keep within 2 user turns
-  };
-
-  const result = tool_age({ messages, tools, limits: {} });
-
-  // turn0 tool: distance from turn4 = 4 > TTL(2), should have placeholder
-  // turn1 tool: distance from turn4 = 3 > TTL(2), should have placeholder
-  // turn2 tool: distance from turn4 = 2 <= TTL(2), should be kept
-  // turn3 tool: distance from turn4 = 1 <= TTL(2), should be kept
-  // turn4 tool: distance 0, should be kept
-  // All 9 messages should be present, old tool content replaced
-  assert.strictEqual(result.messages.length, 9);
-});
-
-// Test: Tools with very large TTL keep all
-test('compaction with large TTL keeps all tools', (t) => {
-  const messages = [
-    { role: 'user', content: 'Hello', name: 'fetchData' },
-    { role: 'tool', content: 'Tool result for turn0', name: 'fetchData' },
-    { role: 'user', content: 'User 1', name: 'fetchData' },
-    { role: 'tool', content: 'Tool result for turn1', name: 'fetchData' },
-    { role: 'user', content: 'User 2', name: 'fetchData' },
-    { role: 'tool', content: 'Tool result for turn2', name: 'fetchData' },
-    { role: 'user', content: 'User 3', name: 'fetchData' },
-  ];
-
-  const tools = {
-    fetchData: { ttl: 100 }
-  };
-
-  const result = tool_age({ messages, tools, limits: {} });
-
-  assert.strictEqual(result.messages.length, 7);
-});
-
-// Test: Tools with TTL=0 keep all (special case: no TTL means keep forever)
-test('compaction with special TTL values keeps all tools', (t) => {
-  const messages = [
-    { role: 'user', content: 'Hello', name: 'fetchData' },
-    { role: 'tool', content: 'Tool result for turn0', name: 'fetchData' },
-    { role: 'user', content: 'User 1', name: 'fetchData' },
-    { role: 'tool', content: 'Tool result for turn1', name: 'fetchData' },
-    { role: 'user', content: 'User 2', name: 'fetchData' },
-  ];
-
-  const tools = {
-    fetchData: { ttl: 0 }
-  };
-
-  const result = tool_age({ messages, tools, limits: {} });
-
-  // TTL=0 or null means keep all tool results
-  assert.strictEqual(result.messages.length, 5);
-});
-
-// Test: Non-tool messages are preserved
-test('compaction preserves non-tool messages', (t) => {
-  const messages = [
-    { role: 'tool', content: 'Tool result for turn0', name: 'fetchData' },
-    { role: 'user', content: 'System message' },
-    { role: 'user', content: 'User message' },
-    { role: 'assistant', content: 'Assistant message' },
-  ];
-
-  const tools = { fetchData: { ttl: 1 } };
-
-  const result = tool_age({ messages, tools, limits: {} });
+  const result = tool_age({ messages: [...messages], config: { ttl: 2 } });
 
   assert.strictEqual(result.messages.length, 4);
-  assert.strictEqual(result.messages[0].content, 'Tool result for turn0');
-  assert.strictEqual(result.messages[1].content, 'System message');
-  assert.strictEqual(result.messages[2].content, 'User message');
-  assert.strictEqual(result.messages[3].content, 'Assistant message');
+  assert.strictEqual(result.messages[0].content, PLACEHOLDER);
+  assert.strictEqual(result.messages[1].content, PLACEHOLDER);
+  assert.strictEqual(result.messages[2].content, 'R2');
+  assert.strictEqual(result.messages[3].content, 'R3');
 });
 
-// Test: Tools without a TTL config are preserved
-test('compaction handles tools without TTL config', (t) => {
+test('counting is per tool name, not global', (t) => {
   const messages = [
-    { role: 'tool', content: 'Tool result for otherTool turn0', name: 'otherTool' },
-    { role: 'tool', content: 'Tool result for otherTool turn1', name: 'otherTool' },
-    { role: 'tool', content: 'Tool result for otherTool turn2', name: 'otherTool' },
+    mkTool('a', 'A0'),
+    mkTool('b', 'B0'),
+    mkTool('a', 'A1'),
+    mkTool('b', 'B1'),
+    mkTool('a', 'A2'),
+    mkTool('b', 'B2'),
   ];
 
-  const tools = {
-    otherTool: { ttl: 1 } // Only this tool has config
-  };
+  const result = tool_age({ messages: [...messages], config: { ttl: 1 } });
 
-  const result = tool_age({ messages, tools, limits: {} });
+  // Walking backwards: for 'a', A2 kept, A1/A0 culled; same for 'b'.
+  assert.deepStrictEqual(
+    result.messages.map(m => m.content),
+    [PLACEHOLDER, PLACEHOLDER, PLACEHOLDER, PLACEHOLDER, 'A2', 'B2']
+  );
+});
 
-  // All 3 messages are either unknown tools or have no TTL, so all preserved
-  assert.strictEqual(result.messages.length, 3);
+test('large ttl keeps everything', (t) => {
+  const messages = [
+    mkTool('fetchData', 'R0'),
+    mkTool('fetchData', 'R1'),
+    mkTool('fetchData', 'R2'),
+  ];
+
+  // Nothing culled => layer is a no-op (returns undefined)
+  const result = tool_age({ messages: [...messages], config: { ttl: 100 } });
+
+  assert.strictEqual(result, undefined);
+  assert.strictEqual(messages[0].content, 'R0');
+  assert.strictEqual(messages[1].content, 'R1');
+  assert.strictEqual(messages[2].content, 'R2');
+});
+
+test('ttl 0 disables culling (no-op)', (t) => {
+  const messages = [
+    mkTool('fetchData', 'R0'),
+    mkTool('fetchData', 'R1'),
+  ];
+
+  const result = tool_age({ messages: [...messages], config: { ttl: 0 } });
+
+  assert.strictEqual(result, undefined);
+  assert.strictEqual(messages[0].content, 'R0');
+  assert.strictEqual(messages[1].content, 'R1');
+});
+
+test('missing or falsy config is a no-op', (t) => {
+  const messages = [ mkTool('fetchData', 'R0') ];
+
+  assert.strictEqual(tool_age({ messages: [...messages] }), undefined);
+  assert.strictEqual(tool_age({ messages: [...messages], config: {} }), undefined);
+});
+
+test('non-tool messages pass through untouched and do not affect counts', (t) => {
+  const messages = [
+    mkTool('fetchData', 'R0'),
+    { role: 'user', content: 'User message' },
+    { role: 'assistant', content: 'Assistant message', tool_calls: [{ id: '1' }] },
+    mkTool('fetchData', 'R1'),
+    { role: 'user', content: 'Another user message' },
+  ];
+
+  const result = tool_age({ messages: [...messages], config: { ttl: 1 } });
+
+  assert.strictEqual(result.messages.length, 5);
+  assert.strictEqual(result.messages[0].content, PLACEHOLDER);
+  assert.strictEqual(result.messages[1].content, 'User message');
+  assert.strictEqual(result.messages[2].content, 'Assistant message');
+  assert.deepStrictEqual(result.messages[2].tool_calls, [{ id: '1' }]);
+  assert.strictEqual(result.messages[3].content, 'R1');
+  assert.strictEqual(result.messages[4].content, 'Another user message');
+});
+
+test('input messages are never mutated', (t) => {
+  const messages = [
+    mkTool('fetchData', 'R0'),
+    mkTool('fetchData', 'R1'),
+  ];
+  const before = JSON.stringify(messages);
+
+  tool_age({ messages, config: { ttl: 1 } });
+
+  assert.strictEqual(JSON.stringify(messages), before);
+});
+
+test('tool_call_id pairing preserved on culled messages', (t) => {
+  const messages = [
+    { role: 'assistant', content: '', tool_calls: [{ id: 'call_1', name: 'fetchData' }] },
+    mkTool('fetchData', 'R0'),
+    mkTool('fetchData', 'R1'),
+  ];
+
+  const result = tool_age({ messages: [...messages], config: { ttl: 1 } });
+
+  assert.strictEqual(result.messages[0].role, 'assistant');
+  assert.deepStrictEqual(result.messages[0].tool_calls, [{ id: 'call_1', name: 'fetchData' }]);
+  assert.strictEqual(result.messages[1].role, 'tool');
+  assert.strictEqual(result.messages[1].name, 'fetchData');
+  assert.strictEqual(result.messages[1].content, PLACEHOLDER);
 });

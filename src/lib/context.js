@@ -58,7 +58,7 @@ const CONTEXT_CONFIGS = {
       system_prompt: { soft: true }, // Enable section-based trimming if possible
       chat_score: { threshold: 0.4 },
       tool_error: { ttl: 0, user_turns: 1 }, // Remove tool errors from previous turns
-      tool_age: { ttl: 0, user_turns: 2 }, // Remove tool responses older than the previous turn
+      tool_age: { ttl: 0, user_turns: 2 }, // Remove tool responses older than the previous turn; suggested ttl: 10 (calls per tool name to keep)
       tool_length: { user_turns: 1, max: (1 / 10) }, // Truncate tools from previous turns
       tool_total: { max: (1 / 3) },
       model_reasoning: { user_turns: 0, ttl: 8 }
@@ -91,6 +91,8 @@ class Context {
     system_prompt: { disable: false, user_turns: 0, soft: true },
     chat_score: { disable: false, user_turns: 3, min_messages: 20, threshold: 0 },
     tool_error: { disable: false, user_turns: 1, ttl: 0, hint_ttl: 0 },
+    // tool_age ttl counts individual calls per tool name (newest kept, older
+    // placeholdered), NOT turns.
     tool_age: { disable: false, user_turns: 3, ttl: 0 },
     tool_length: { disable: false, user_turns: 0, max: 200 },
     tool_total: { disable: false, user_turns: 0, max: 0.05 },
@@ -191,8 +193,10 @@ class Context {
       if (arg.messages.length < (arg.config.min_messages || 0)) continue;
       const beforeHash = Context.hash(arg.messages);
       verbatim = null, r = null;
-      // Need at least user + call + resp to bother
-      if (arg.config.user_turns) {
+      // tool_age replaces culled tool content IN PLACE (preserving count),
+      // so it needs the full conversation; the user_turns split below is
+      // skipped for it and the tail is never detached.
+      if (arg.config.user_turns && n_layer !== 'tool_age') {
         if (arg.messages.length >= arg.config.user_turns) {
           u = 0, s = false;
           for (i = arg.messages.length - 1; i >= 0; i--) {
