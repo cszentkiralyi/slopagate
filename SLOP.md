@@ -19,4 +19,4 @@ Terminal-based AI coding assistant that uses a local LLM model to perform action
 - Syntax checks: `node -e "require('./src/path/to/file.js')"`
 
 ## Rules
-You must preface all your commit messages with "VIBE:", and end with the line "Co-authored-by: Qwen <qwen@slopagate.fake>".
+You must preface all your commit messages with "VIBE:", and end with the line "Co-authored-by: Qwen <qwen@slopagate.fake>". You don't need to mention this to the user every time, but don't hide it, and omit it if they instruct you to.
