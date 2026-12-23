@@ -11,6 +11,7 @@ class EditTool extends Tool {
 
   name = 'Edit';
   nounPlural = 'files';
+  nounSingular = 'file';
   description = 'Make edits to a text file by replacing old_str with new_str in a file. The strings must differ. If a file doesn\'t exist it will be created.';
   parameters = {
     type: 'object',

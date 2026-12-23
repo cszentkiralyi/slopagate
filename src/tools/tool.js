@@ -6,6 +6,7 @@ class Tool {
   static RAW_OUTPUT_MAX_LINES = 300;
   name;
   nounPlural = 'operations';
+  nounSingular = 'operation';
   description;
   readonly = false;
   ttl = 5
@@ -47,7 +48,7 @@ class Tool {
   // The aggregator should get nounPlural from a proper toolbox reference, not via the event.
   message({ state, summary, body } = {}) {
     if (this.#messageCallback) {
-      this.#messageCallback({ state, summary, body, nounPlural: this.nounPlural });
+      this.#messageCallback({ state, summary, body, nounPlural: this.nounPlural, nounSingular: this.nounSingular });
     }
   }
   

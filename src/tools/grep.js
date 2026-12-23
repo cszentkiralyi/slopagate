@@ -6,6 +6,7 @@ const Tool = require('./tool.js');
 class GrepTool extends Tool {
   name = 'Search';
   nounPlural = 'patterns';
+  nounSingular = 'pattern';
   description = 'Search for a pattern in a file or directory and return matching lines.';
   ttl = 3;
   readonly = true;

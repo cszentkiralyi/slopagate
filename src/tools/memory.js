@@ -7,6 +7,8 @@ const Memory = require('../lib/memory.js');
 
 class MemoryTool extends Tool {
   name = 'Memory';
+  nounPlural = 'memories';
+  nounSingular = 'memory';
   description = `# Memory System — Persistent Storage
 
 Use proactively across conversations. Save: key project facts, architecture decisions, configs, user preferences, recurring patterns, and design rationale. Don't save: transient details, raw code dumps, or info already in SLOP.md/SYSTEM.md.

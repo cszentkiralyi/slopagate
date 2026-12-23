@@ -2,6 +2,8 @@ const Tool = require('./tool.js');
 
 class ActivateSkillTool extends Tool {
   name = 'ActivateSkill';
+  nounPlural = 'skills';
+  nounSingular = 'skill';
   parameters = {
     type: 'object',
     properties: {

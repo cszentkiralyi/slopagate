@@ -630,6 +630,7 @@ class Harness {
       else if (!isNaN(value) && value.length > 0) value = parseInt(value, 10);
       
       this.config.set(key, value);
+      Events.emit('config:changed', { key, value });
       this.emitCommandMessage(`Set ${key} = ${this.config.get(key)}`);
     }
   }

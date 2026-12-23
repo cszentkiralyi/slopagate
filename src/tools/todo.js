@@ -7,6 +7,7 @@ class TodoTool extends Tool {
 
   name = 'Todo';
   nounPlural = 'todos';
+  nounSingular = 'todo';
   description = `# Todo System — Persistent Task Tracker
 
 Use proactively to track tasks across conversations. Save: action items, multi-step plans, and tasks needing follow-up. Don't save: transient details or info already resolved.

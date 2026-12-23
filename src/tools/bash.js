@@ -9,6 +9,7 @@ const Tool = require('./tool.js');
 class BashTool extends Tool {
   name = 'Bash';
   nounPlural = 'commands';
+  nounSingular = 'command';
   description = 'Execute a limited set of shell commands: ';
   readonly = false;
   #userScopes = new Map();

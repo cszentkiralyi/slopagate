@@ -66,7 +66,7 @@ async function askWhilePaused(harness, id, ask) {
     resume?.();
   }
 }
-const { MessageAggregator } = require('../lib/aggregator.js');
+const { MessageAggregator, summarizeToolCalls } = require('../lib/aggregator.js');
 
 class Program {
   /**
@@ -282,6 +282,10 @@ class Program {
     configData.todo_create_threshold = configData.todo_create_threshold ?? 3;
     configData.todo_edit_threshold = configData.todo_edit_threshold ?? 4;
     configData.todo_confirm_threshold = configData.todo_confirm_threshold ?? 5;
+    // Tool verbosity: 'aggregated' (default, groups calls with details)
+    // or 'minimal' (one self-updating line: "searched 2 patterns, read 1 file").
+    // A 'verbose' mode may come later.
+    configData.tool_verbosity = configData.tool_verbosity ?? 'aggregated';
     let config = this.config = new Config(configData);
     
     
@@ -458,7 +462,9 @@ class Program {
     });
     // Auto-clean old sessions on startup
     this.harness.sessionManager.cleanup({ maxCount: 20 });
-    this.#aggregator = new MessageAggregator(this.interface);
+    this.#aggregator = new MessageAggregator(this.interface, {
+      verbosity: this.config.get('tool_verbosity')
+    });
 
     // Render last 5 turns if we resumed a session
     if (this.session?.messages && this.session.messages.length) {
@@ -468,13 +474,25 @@ class Program {
         // tool messages are ephemeral UI elements that get regenerated,
         // and hidden/reminder messages are never shown in a live session,
         // so they must not appear on resume either.
+        // Always show one summary line per assistant turn's tool calls
+        // ("searched 2 patterns, read 1 file") — replays regardless of
+        // verbosity, so the model's references to its work make sense.
         if (msg.role !== 'user' && msg.role !== 'model' && msg.role !== 'assistant') continue;
         if (isHiddenFromUser(msg)) continue;
         // Map 'assistant' (API role) to 'model' (UI role)
         const role = msg.role === 'assistant' ? 'model' : msg.role;
-        const content = role === 'model'
-          ? this.md.toAnsi(msg.content.trim())
-          : Interface.CLI_PROMPT + msg.content;
+        if (role === 'model' && msg.tool_calls?.length) {
+          const calls = msg.tool_calls.map(tc => {
+            const name = tc.function?.name;
+            const tool = this.harness.toolbox.get(name);
+            return { name, nounSingular: tool?.nounSingular, nounPlural: tool?.nounPlural };
+          });
+          const text = summarizeToolCalls(calls);
+          if (text) this.interface.addMessage({ role: 'tool', content: ANSI.fg(text, 248) });
+        }
+        const trimmed = role === 'model' ? (msg.content || '').trim() : msg.content;
+        if (role === 'model' && !trimmed) continue;
+        const content = role === 'model' ? this.md.toAnsi(trimmed) : Interface.CLI_PROMPT + msg.content;
         this.interface.addMessage({ role, content });
       }
       this.interface.draw();
@@ -769,6 +787,13 @@ class Program {
       }
     });
 
+    Events.on('config:changed', ({ key, value }) => {
+      if (key !== 'tool_verbosity') return;
+      this.#aggregator.verbosity = value;
+      this.#aggregator.reset();
+      this.interface.draw();
+    });
+
     Events.on('metrics:tokens', (event) => {
       this.updateStatuslineTokens(event);
       this.interface.draw();
@@ -991,4 +1016,5 @@ class Program {
   }
 }
 
+module.exports = Program;
 module.exports = Program;
