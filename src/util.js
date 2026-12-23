@@ -177,4 +177,9 @@ function truncateBody(text, maxLines = 5, maxLineLen = 72) {
   };
 }
 
-module.exports = { ID, lerp, louse, Logger, formatMs, formatRelativeDate, formatDate, isRecent, truncate, truncateBody, formatBodyGlyph };
+// Cache of frozen chat_score turn scores, stored as a property on the
+// message array so it rides along with forks/clones. Lives here (a leaf
+// module) to avoid a circular require between context.js and the layer.
+const chatScoreCacheSymbol = Symbol.for('slopagate.chat_score.scores');
+
+module.exports = { ID, lerp, louse, Logger, formatMs, formatRelativeDate, formatDate, isRecent, truncate, truncateBody, formatBodyGlyph, chatScoreCacheSymbol };

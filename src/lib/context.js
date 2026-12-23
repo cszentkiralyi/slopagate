@@ -3,6 +3,11 @@ const ANSI = require ('./ansi.js');
 const Layers = require('./layers/layers.js');
 const { Config } = require('../core/config.js');
 
+// Cache of frozen chat_score turn scores, stored as a property on the
+// message array itself so it rides along with fork/clone (which spread the
+// array but share the element objects' identity at the array level).
+const chatScoreCacheSymbol = Symbol.for('slopagate.chat_score.scores');
+
 const CONTEXT_CONFIGS = {
   low: {
     saturation: 0.7,
@@ -273,6 +278,11 @@ class Context {
       budget: opts.budget || this.budget,
       layer_config: opts.layer_config || this.layer_config
     });
+    // Carry the chat_score turn-score cache across the fork chain so
+    // per-iteration compaction re-scores only new/changed turns (avoids
+    // prefix rewrites and deep cache invalidation).
+    if (this.messages[chatScoreCacheSymbol] && !f.messages[chatScoreCacheSymbol])
+      f.messages[chatScoreCacheSymbol] = this.messages[chatScoreCacheSymbol];
     if (opts.layers) await f.compact(opts);
     return f;
   }

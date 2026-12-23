@@ -1,26 +1,32 @@
-const { Logger, louse } = require('../../util.js');
+const { Logger, louse, chatScoreCacheSymbol: SCORES } = require('../../util.js');
 
 /**
  * Group messages into turns per PLAN.md step 1.
  * From oldest-to-newest: consecutive user messages start a turn; gather until
  * next user message and add to that turn. Next user message(s) begin the next turn.
+ *
+ * Each turn also carries a content fingerprint so scores can be frozen per
+ * turn (see scoreTurnsStable).
  */
 function groupIntoTurns(messages) {
   const turns = [];
   let currentTurn = null;
+  const fingerprint = (m) => JSON.stringify(m.content ?? null);
 
   for (const msg of messages) {
     if (msg.role === 'user') {
       // A new user message after assistant responses starts a new turn;
       // otherwise it continues the current turn (consecutive users).
       if (!currentTurn || currentTurn.assistantMessages.length > 0) {
-        currentTurn = { userMessages: [], assistantMessages: [] };
+        currentTurn = { userMessages: [], assistantMessages: [], fingerprint: '' };
         turns.push(currentTurn);
       }
       currentTurn.userMessages.push(msg);
+      currentTurn.fingerprint += `u:${fingerprint(msg)}|`;
     } else if (msg.role === 'assistant' || msg.role === 'tool') {
       if (!currentTurn) continue;
       currentTurn.assistantMessages.push(msg);
+      currentTurn.fingerprint += `${msg.role[0]}:${fingerprint(msg)}|`;
     }
   }
 
@@ -42,6 +48,67 @@ function scoreTurn(turn, allTurns, globalIndex) {
   }
 
   return baseScore;
+}
+
+// Turn importance scores are frozen once a turn is fully formed and only
+// re-scored when its content changes (SCORES cache, carried across forks by
+// context.js). Without this, every compaction pass re-scores the whole
+// history against a new allTurns.length denominator, shuffling the selection
+// order and rewriting the prefix even when nothing new has arrived — deep
+// cache invalidation on every tool call.
+
+// Score half-life in turns: an unchanged turn loses half its score every
+// HALF_LIFE_TURNS new turns. Tuned for a 65K window (medium aggression,
+// 0.6 target): the working set is roughly the last ~7-10 turns, so decay
+// should bite around then. Decay is applied at READ time from the turn
+// count recorded when the score was frozen, so it only advances when a
+// genuinely new turn arrives — a no-op compaction pass (same turn set)
+// reproduces identical scores and never rewrites the prefix.
+const HALF_LIFE_TURNS = 7;
+
+/**
+ * Score turns with frozen, stable scores that decay with age: a turn keeps
+ * its recorded score (and the turn count it was scored at) while its
+ * fingerprint matches; the effective score decays by the number of turns
+ * added since. Only turns whose content changed (or that are new) are
+ * re-scored. Unchanged turns therefore never change selection order or
+ * culling spuriously, but old turns still sink below the cull threshold
+ * over time — chat_score stays a queue with bounded memory, not a list of
+ * immortal max scores.
+ */
+function scoreTurnsStable(turns) {
+  const store = turns[SCORES] || (turns[SCORES] = new Map());
+  const n = turns.length;
+  const scores = new Array(n);
+  let firstChanged = n;
+
+  for (let i = 0; i < n; i++) {
+    const fp = turns[i].fingerprint;
+    const entry = store.get(fp);
+    if (entry) {
+      const age = Math.max(0, n - entry.scoredAtTurns);
+      scores[i] = entry.score * Math.pow(0.5, age / HALF_LIFE_TURNS);
+      if (i < firstChanged) firstChanged = i;
+    }
+  }
+
+  // Re-score changed/new turns (and anything after the first changed turn,
+  // whose position among the rest may still shift the selection order).
+  if (firstChanged < n) {
+    for (let i = firstChanged; i < n; i++) {
+      scores[i] = scoreTurn(turns[i], turns, i);
+    }
+  }
+
+  // Prune to the current turn set so the cache can't grow unboundedly.
+  const live = new Set();
+  for (let i = 0; i < n; i++) {
+    store.set(turns[i].fingerprint, { fingerprint: turns[i].fingerprint, score: scores[i], scoredAtTurns: n });
+    live.add(turns[i].fingerprint);
+  }
+  for (const fp of store.keys()) if (!live.has(fp)) store.delete(fp);
+
+  return scores;
 }
 
 /**
@@ -72,10 +139,11 @@ const chat_score = ({ messages, config, context_window, budget }) => {
   // Step 1: Group into turns (oldest-to-newest)
   const turns = groupIntoTurns(messages);
 
-  // Step 2: Score each turn; sort descending by score for selection
+  // Step 2: Score each turn (frozen/stable across passes); sort descending
+  const scores = scoreTurnsStable(turns);
   const scoredTurns = turns.map((turn, index) => ({
     turn,
-    score: scoreTurn(turn, turns.length, index)
+    score: scores[index]
   })).sort((a, b) => b.score - a.score);
 
   // Find trailing user-only turn (no assistant response) — preserve at end per PLAN.md
