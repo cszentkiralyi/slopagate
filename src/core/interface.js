@@ -325,8 +325,35 @@ class Interface {
     });
   }
 
-  getUserChoice(message, choices) {
+  #promptQueue = Promise.resolve();
+  
+  /**
+   * Ask the user to pick among choices.
+   * @param {string} message
+   * @param {Array} choices
+   * @param {Function} [revalidate] - Optional, called once the prompt has the
+   *   queue and before it's drawn. If it returns truthy, the prompt is skipped
+   *   and that value is resolved instead. Use for conditions (e.g. permission
+   *   now granted) that may have changed while the prompt was queued.
+   */
+  getUserChoice(message, choices, revalidate) {
     Logger.log(`Interface: received getUserChoice() call`);
+    // Serialize: overlapping requests (e.g. permission prompts racing across
+    // concurrent turns) would otherwise stack multiple identical pickers with
+    // keystrokes going to whichever holds focus. Chain onto the tail so the
+    // next prompt only appears once the current one has been resolved.
+    const run = this.#promptQueue.then(async () => {
+      if (typeof revalidate === 'function') {
+        const early = revalidate();
+        if (early) return early;
+      }
+      return this.#runPicker(message, choices);
+    });
+    this.#promptQueue = run.catch(() => {});
+    return run;
+  }
+  
+  #runPicker(message, choices) {
     const picker = new TUI.Picker({ message, choices, inactiveSymbol: ' ' });
     const prevFocus = this.#terminal.focused;
     return new Promise((resolve, reject) => {

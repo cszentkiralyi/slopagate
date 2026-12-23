@@ -53,6 +53,19 @@ function recentTurnsCutoff(messages, count = 5) {
 }
 const Timers = require('../lib/timers.js');
 const Permissions = require('../lib/permissions.js');
+
+/**
+ * Ask the user something while a tool call is in flight: freeze the call's
+ * tool timeout so reading/thinking about the prompt doesn't burn it.
+ */
+async function askWhilePaused(harness, id, ask) {
+  let resume = id ? harness.pauseToolTimeout(id) : null;
+  try {
+    return await ask();
+  } finally {
+    resume?.();
+  }
+}
 const { MessageAggregator } = require('../lib/aggregator.js');
 
 class Program {
@@ -810,7 +823,7 @@ class Program {
   
  
 
-  async hookToolCall({ toolCall }) {
+  async hookToolCall({ toolCall, id }) {
     if (!toolCall || !toolCall.function) return null;
 
     const tool = this.harness.toolbox.get(toolCall.function.name);
@@ -878,14 +891,25 @@ class Program {
         return { cancelled: true, error: 'Error: operation not permitted' };
       }
       
-      // Prompt user
+      // Prompt user (tool timeout paused while they decide)
       let scopeDisplay = perms.scope.length > 200 ? perms.scope.slice(0, 200) + '…' : perms.scope;
       let msg = `Allow tool use? ${tool.name}(${scopeDisplay})`,
           choices = [
             { label: 'Yes', value: 'yes', default: true },
             { label: 'Yes for this session', value: 'yes+', default: true },
             { label: 'No', value: 'no' },
-          ], result = await this.interface.getUserChoice(msg, choices);
+          ], result = await askWhilePaused(this.harness, id, () => this.interface.getUserChoice(msg, choices, () => {
+            // The prompt may have been queued behind another one; meanwhile an
+            // earlier "Yes for this session" may have covered this scope. If so,
+            // skip the prompt entirely instead of asking again.
+            let pending = [ perms.scope, ...(perms.parents || []) ];
+            while (pending.length) {
+              let r = this.permissions.check(tool.name, pending.shift());
+              if (r.allowed === true) return true;
+              pending.push(...(r.suggestions || []));
+            }
+            return null;
+          }));
       
       if (result === 'yes' || result === 'yes+') {
         if (result === 'yes+') {
@@ -895,7 +919,7 @@ class Program {
             const parent = perms.parents[0];
             if (!seenParents.has(parent) && parent.endsWith('*') && !this.permissions.has(tool.name, parent)) {
               seenParents.add(parent);
-              await this.#suggestParent(tool.name, { scope: perms.scope, parents: perms.parents });
+              await askWhilePaused(this.harness, id, () => this.#suggestParent(tool.name, { scope: perms.scope, parents: perms.parents }));
             }
           }
         }

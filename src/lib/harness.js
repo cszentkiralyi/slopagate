@@ -850,7 +850,7 @@ class Harness {
         let cancelError = null;
         let overrideResponse = null;
         
-        const results = await Hooks.emitWithResultsAsync('before_tool_call', { toolCall: call });
+        const results = await Hooks.emitWithResultsAsync('before_tool_call', { toolCall: call, id, name });
         for (const result of results) {
           if (!result) continue;
           overrideResponse = result.response || null;
@@ -906,6 +906,27 @@ class Harness {
     }).catch(async () => {
       return { id, name, content: `Error: tool ${name} timed out` };
     });
+  }
+  
+  /**
+   * Pause the timeout for a tool call (e.g. while a permission prompt is up
+   * waiting on the user) and return a restarter. Re-arming after the prompt
+   * resolves keeps the user from being timed-out for thinking about a
+   * decision. Restarters are no-ops if the call already resolved or timed out.
+   */
+  pauseToolTimeout(id) {
+    let remaining = Harness.TOOL_TIMEOUT;
+    const timer = this.#timers.get(`tool:${id}`);
+    if (timer) {
+      remaining = Math.max(timer.duration - (Date.now() - timer.start), 1000);
+      this.#timers.stop(`tool:${id}`);
+    }
+    return () => {
+      if (this.#timers.has(`tool:${id}`)) return;
+      this.#timers.start(`tool:${id}`, remaining, () => {
+        Events.emit('tool:timeout', { id });
+      });
+    };
   }
   
   /**
