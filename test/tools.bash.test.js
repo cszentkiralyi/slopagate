@@ -59,14 +59,20 @@ test('permissions() derives scopes from subcommands', (t) => {
   const perms = bashTool.permissions({ command: 'git commit -m "VIBE: thing"' });
   assert.ok(perms && perms.length === 1);
   t.assert.strictEqual(perms[0].scope, 'git commit -m VIBE: thing');
-  t.assert.deepStrictEqual(perms[0].parents, ['git commit*', 'git*']);
+  t.assert.deepStrictEqual(perms[0].parents, ['git commit *', 'git *']);
 });
 
-test('permissions() node -e scopes to node with node* parent', (t) => {
+test('permissions() node flags scope to the flag with narrower parent', (t) => {
   const perms = bashTool.permissions({ command: 'node -e "console.log(1)"' });
   assert.ok(perms && perms.length === 1);
   t.assert.strictEqual(perms[0].scope, 'node -e console.log(1)');
-  t.assert.deepStrictEqual(perms[0].parents, ['node*']);
+  t.assert.deepStrictEqual(perms[0].parents, ['node -e *', 'node *']);
+});
+
+test('permissions() node --test scopes to the flag, not bare node', (t) => {
+  const perms = bashTool.permissions({ command: 'node --test test/foo.test.js' });
+  assert.ok(perms && perms.length === 1);
+  t.assert.deepStrictEqual(perms[0].parents, ['node --test *', 'node *']);
 });
 
 test('permissions() readonly command with no write redirect skips prompting', (t) => {
@@ -77,7 +83,7 @@ test('permissions() non-readonly non-compound command scopes to bare command', (
   const perms = bashTool.permissions({ command: 'sqlite3 test.db' });
   assert.ok(perms && perms.length === 1);
   t.assert.strictEqual(perms[0].scope, 'sqlite3 test.db');
-  t.assert.deepStrictEqual(perms[0].parents, ['sqlite3*']);
+  t.assert.deepStrictEqual(perms[0].parents, ['sqlite3 *']);
 });
 
 test('permissions() dedupes repeated denials and truncates long names', (t) => {
@@ -123,7 +129,7 @@ test('Tool hints for ls commands suggest ls tool', (t) => {
 test('handler returns error for forbidden commands', async (t) => {
   bashTool.readonly = false;
   const result = await bashTool.handler({ command: 'rm -rf /' }, bashTool);
-  t.assert.ok(result.includes('Error: command "rm" not allowed'));
+  t.assert.ok(result.includes('Error: command "rm -rf" not allowed'));
 });
 
 test('handler rejects cat and reports it as not allowed', async (t) => {

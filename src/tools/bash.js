@@ -103,8 +103,11 @@ class BashTool extends Tool {
   static #describeCommand(cmd) {
     const name = (tok) => String(tok || '').trim().slice(0, 40);
     const base = name(cmd.command);
-    if (cmd.subcommand && cmd.subcommand.startsWith('-')) return base;
-    return cmd.subcommand ? `${base} ${name(cmd.subcommand)}` : base;
+    // Non-compound commands: a flag-led second token (e.g. 'node --test')
+    // is part of the meaningful name, not a subcommand to drop.
+    const second = cmd.tokens[1];
+    const group = cmd.subcommand || (second && second.startsWith('-') ? second : null);
+    return group ? `${base} ${name(group)}` : base;
   }
 
   async handler(args, tool) {
@@ -188,16 +191,19 @@ class BashTool extends Tool {
         readonly && BashTool.#matchesPattern(pattern, gate));
       if (isReadonly && !parseBash.hasWriteRedirects(cmd)) continue;
 
-      // Scope = command + subcommand when known (e.g. 'git commit'),
-      // otherwise just the command name. Parents narrow from there:
-      // 'git commit' -> 'git commit*' -> 'git*', so users can approve
-      // exactly one subcommand or the whole program.
+      // Scope = command + second token when it forms a meaningful group:
+      // a known compound subcommand (e.g. 'git commit') or a flag-led
+      // token (e.g. 'node --test'). Otherwise just the command name.
+      // Parents narrow from there: 'git commit' -> 'git commit *' ->
+      // 'git *', so users can approve one subcommand, one flag form, or
+      // the whole program.
       const name = cmd.command;
-      const hasSub = cmd.subcommand && parseBash.subcommands.has(name);
-      const scope = hasSub ? `${name} ${cmd.subcommand}` : name;
-      const parents = hasSub
-        ? [ `${name} ${cmd.subcommand}*`, `${name}*` ]
-        : [ `${name}*` ];
+      const second = cmd.tokens[1];
+      const hasGroup = second && (parseBash.subcommands.has(name) || second.startsWith('-'));
+      const scope = hasGroup ? `${name} ${second}` : name;
+      const parents = hasGroup
+        ? [ `${name} ${second} *`, `${name} *` ]
+        : [ `${name} *` ];
 
       results.push({
         scope: gate,
