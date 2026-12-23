@@ -67,8 +67,11 @@ class GrepTool extends Tool {
         }
 
         if (!result.stdout.length) {
-          tool.message({ state: 'done', summary });
-          resolve('');
+          let note = result.truncated
+            ? `Error: output exceeded ${Tool.MAX_OUTPUT_LABEL}, search killed`
+            : '';
+          tool.message({ state: 'done', summary, body: note || undefined });
+          resolve(note);
           return;
         }
 
@@ -78,6 +81,7 @@ class GrepTool extends Tool {
         let sliced = lines.slice(0, maxLines);
         let missing = lines.length - sliced.length;
         if (missing) sliced.push(`[+${missing} more]`);
+        if (result.truncated) sliced.push(`[output exceeded ${Tool.MAX_OUTPUT_LABEL}, search killed]`);
         let fullResult = sliced.join('\n').trimEnd();
 
         tool.message({ state: 'done', summary, body: fullResult });

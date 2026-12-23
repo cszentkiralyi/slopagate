@@ -1,10 +1,14 @@
 const { spawn } = require('node:child_process');
 
-function spawnStream(command, { onStdout, onStderr, onExit, timeoutMs = 60000, throttleMs } = {}) {
+function spawnStream(command, { onStdout, onStderr, onExit, timeoutMs = 60000, throttleMs, maxOutputBytes = 1 * 1024 * 1024 } = {}) {
   const child = spawn(command, { shell: true });
   let stdoutChunks = [];
   let stderrChunks = [];
+  let stdoutBytes = 0;
+  let stderrBytes = 0;
+  let truncated = null; // 'stdout' | 'stderr' once the cap is hit
   let timedOut = false;
+  let killed = false;
   let intervals = [];
 
   const timer = setTimeout(() => {
@@ -31,12 +35,37 @@ function spawnStream(command, { onStdout, onStderr, onExit, timeoutMs = 60000, t
   const throttledStdout = wrapThrottle(onStdout, throttleMs);
   const throttledStderr = wrapThrottle(onStderr, throttleMs);
 
+  // Hard memory boundary: once accumulated output exceeds maxOutputBytes,
+  // stop buffering and kill the child. Without this, a wide search can
+  // stream hundreds of MB into the heap (and Buffer.concat duplicates it
+  // again), OOMing the process before any downstream cap ever runs.
+  const killForOutput = (stream) => {
+    if (truncated || killed) return;
+    truncated = stream;
+    killed = true;
+    stdoutChunks = [];
+    stderrChunks = [];
+    try { child.kill('SIGTERM'); } catch (_) { /* already gone */ }
+  };
+
   child.stdout.on('data', (chunk) => {
+    if (truncated === 'stderr') return;
+    stdoutBytes += chunk.length;
+    if (stdoutBytes > maxOutputBytes) {
+      killForOutput('stdout');
+      return;
+    }
     stdoutChunks.push(chunk);
     if (throttledStdout) throttledStdout(chunk);
   });
 
   child.stderr.on('data', (chunk) => {
+    if (truncated === 'stdout') return;
+    stderrBytes += chunk.length;
+    if (stderrBytes > maxOutputBytes) {
+      killForOutput('stderr');
+      return;
+    }
     stderrChunks.push(chunk);
     if (throttledStderr) throttledStderr(chunk);
   });
@@ -53,7 +82,8 @@ function spawnStream(command, { onStdout, onStderr, onExit, timeoutMs = 60000, t
     if (onExit) onExit(null, {
       stdout: Buffer.concat(stdoutChunks).toString(),
       stderr: Buffer.concat(stderrChunks).toString(),
-      code
+      code,
+      truncated
     });
   });
 

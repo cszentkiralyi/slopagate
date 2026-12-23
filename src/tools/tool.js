@@ -4,6 +4,9 @@ const { Logger } = require('../util.js');
 class Tool {
   static TRIM_MSG = '[...trimmed tool output...]';
   static RAW_OUTPUT_MAX_LINES = 300;
+  // Human-readable label for the spawnStream byte cap (kept in sync with
+  // shell-stream.js maxOutputBytes default).
+  static MAX_OUTPUT_LABEL = '1 MB';
   name;
   nounPlural = 'operations';
   description;

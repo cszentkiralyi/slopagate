@@ -150,6 +150,7 @@ class BashTool extends Tool {
         let sliced = output.split('\n').slice(0, maxLines);
         let missing = output.split('\n').length - sliced.length;
         if (missing > 0) sliced.push(`[+${missing} more]`);
+        if (result.truncated) sliced.push(`[output exceeded ${Tool.MAX_OUTPUT_LABEL}, command killed]`);
         tool.message({ state: 'done', summary, body: sliced.join('\n') });
         resolve(sliced.join('\n'));
       }

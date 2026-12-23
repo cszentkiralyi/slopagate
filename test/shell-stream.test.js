@@ -91,6 +91,42 @@ test('spawnStream kills process on timeout', async (t) => {
   });
 });
 
+test('spawnStream kills process and flags truncation when output exceeds cap', async (t) => {
+  // Emit far more than the cap; the child should be killed and buffered
+  // output dropped so the heap never holds the full stream.
+  let result = null;
+  const handle = spawnStream('yes abcdefghijklmnopqrstuvwxyz0123456789', {
+    onExit: (err, r) => { result = r; },
+    maxOutputBytes: 100 * 1024
+  });
+  return new Promise((resolve) => {
+    handle.child.on('exit', () => {
+      setTimeout(() => {
+        assert.ok(result, 'onExit should have fired');
+        assert.strictEqual(result.truncated, 'stdout');
+        assert.ok(result.stdout.length <= 100 * 1024, 'buffered output must stay under the cap');
+        resolve();
+      }, 100);
+    });
+  });
+});
+
+test('spawnStream leaves truncated null for small output', async (t) => {
+  let result = null;
+  const handle = spawnStream('echo small', {
+    onExit: (err, r) => { result = r; }
+  });
+  return new Promise((resolve) => {
+    handle.child.on('exit', () => {
+      setTimeout(() => {
+        assert.ok(result, 'onExit should have fired');
+        assert.strictEqual(result.truncated, null);
+        resolve();
+      }, 100);
+    });
+  });
+});
+
 test('spawnStream kill() terminates process', async (t) => {
   const results = [];
   const handle = spawnStream('sleep 60', {
