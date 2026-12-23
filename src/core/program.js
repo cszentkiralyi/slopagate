@@ -254,6 +254,8 @@ class Program {
       memory: true,
 
       todo_create_threshold: 3,
+
+      max_output_bytes: 1 * 1024 * 1024, // tool shell-output cap; interpolated into SYSTEM.md
     };
     // User
     const configPath = path.join(os.homedir(), '.slopagate', 'config.json');

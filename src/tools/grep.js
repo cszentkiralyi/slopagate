@@ -49,6 +49,7 @@ class GrepTool extends Tool {
     const grepCmd = `grep -nr ${JSON.stringify(pattern)} ${path}`;
 
     spawnStream(grepCmd, {
+      maxOutputBytes: tool.config?.get('max_output_bytes'),
       throttleMs: 33,
       onStdout: (chunk) => {
         tool.message({ state: 'spin', summary, body: chunk.toString() });
@@ -68,7 +69,7 @@ class GrepTool extends Tool {
 
         if (!result.stdout.length) {
           let note = result.truncated
-            ? `Error: output exceeded ${Tool.MAX_OUTPUT_LABEL}, search killed`
+            ? `Error: output exceeded ${Tool.formatBytesLabel(maxOutputBytes)}, search killed`
             : '';
           tool.message({ state: 'done', summary, body: note || undefined });
           resolve(note);
@@ -81,7 +82,7 @@ class GrepTool extends Tool {
         let sliced = lines.slice(0, maxLines);
         let missing = lines.length - sliced.length;
         if (missing) sliced.push(`[+${missing} more]`);
-        if (result.truncated) sliced.push(`[output exceeded ${Tool.MAX_OUTPUT_LABEL}, search killed]`);
+        if (result.truncated) sliced.push(`[output exceeded ${Tool.formatBytesLabel(maxOutputBytes)}, search killed]`);
         let fullResult = sliced.join('\n').trimEnd();
 
         tool.message({ state: 'done', summary, body: fullResult });

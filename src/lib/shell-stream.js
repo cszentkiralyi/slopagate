@@ -1,6 +1,9 @@
 const { spawn } = require('node:child_process');
 
-function spawnStream(command, { onStdout, onStderr, onExit, timeoutMs = 60000, throttleMs, maxOutputBytes = 1 * 1024 * 1024 } = {}) {
+function spawnStream(command, { onStdout, onStderr, onExit, timeoutMs = 60000, throttleMs, maxOutputBytes } = {}) {
+  // Single source of truth for the output cap; kept in sync with the
+  // {Inject(MAX_OUTPUT_BYTES)} interpolation in assets/SYSTEM.md.
+  maxOutputBytes ??= 1 * 1024 * 1024;
   const child = spawn(command, { shell: true });
   let stdoutChunks = [];
   let stderrChunks = [];

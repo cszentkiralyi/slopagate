@@ -52,7 +52,16 @@ class PromptDoc {
       }
     );
 
-    // 4. Resolve !shell commands — cached per PromptDoc instance
+    // 4. Resolve {Config(key)} — raw config value interpolation
+    text = text.replace(
+      /\{Config\(([^)]+)\)\}/g,
+      (_, key) => {
+        const val = config.get(key.trim());
+        return val === undefined || val === null ? '' : String(val);
+      }
+    );
+
+    // 5. Resolve !shell commands — cached per PromptDoc instance
     text = text.replace(/^!\s*(.+)$/gm, (_, cmd) => {
       if (!this.#shellCache.has(cmd)) {
         try {

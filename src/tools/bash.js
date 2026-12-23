@@ -36,6 +36,7 @@ class BashTool extends Tool {
     { pattern: 'sqlite3 *', readonly: false },
     { pattern: './*', readonly: false },
     { pattern: 'echo*', readonly: true },
+    { pattern: 'wc *', readonly: true },
     //{ pattern: 'awk*', readonly: false }
   ];
   
@@ -147,8 +148,10 @@ class BashTool extends Tool {
     let resolve;
     const promise = new Promise(r => { resolve = r; });
     
+    const maxOutputBytes = tool.config?.get('max_output_bytes');
     spawnStream(command, {
       throttleMs: 33,
+      maxOutputBytes,
       onStdout: (chunk) => {
         tool.message({ state: 'spin', summary, body: chunk.toString() });
       },
@@ -165,7 +168,7 @@ class BashTool extends Tool {
         let sliced = output.split('\n').slice(0, maxLines);
         let missing = output.split('\n').length - sliced.length;
         if (missing > 0) sliced.push(`[+${missing} more]`);
-        if (result.truncated) sliced.push(`[output exceeded ${Tool.MAX_OUTPUT_LABEL}, command killed]`);
+        if (result.truncated) sliced.push(`[output exceeded ${Tool.formatBytesLabel(maxOutputBytes)}, command killed]`);
         tool.message({ state: 'done', summary, body: sliced.join('\n') });
         resolve(sliced.join('\n'));
       }
