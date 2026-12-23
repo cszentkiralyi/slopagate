@@ -14,7 +14,7 @@ const Interface = require('./interface.js');
 const Slopdown = require('../lib/sd.js');
 const Skills = require('../lib/skills.js');
 
-const { Logger, formatMs, formatBodyGlyph } = require('../util.js');
+const { Logger, formatMs, formatBodyGlyph, truncate } = require('../util.js');
 
 /**
  * Find the cutoff index for the last `count` user messages.
@@ -256,6 +256,8 @@ class Program {
       todo_create_threshold: 3,
 
       max_output_bytes: 1 * 1024 * 1024, // tool shell-output cap; interpolated into SYSTEM.md
+
+      skill_description_tokens: 128, // per-skill description cap when injected into SYSTEM.md
     };
     // User
     const configPath = path.join(os.homedir(), '.slopagate', 'config.json');
@@ -429,6 +431,13 @@ class Program {
         role: 'startup',
         content: `Memory files: loaded .slop/memory/MEMORY.md`
       });
+    }
+
+    // Skills metadata as injectable sub-prompt (guarded by {Guard(inject.skills)})
+    if (promptDoc && this.skills.names.length) {
+      promptDoc.setSubPrompt('skills', new PromptDoc(
+        `Available skills (activate with the ActivateSkill tool before acting on their topics):\n${metadataText}`
+      ));
     }
 
     const userScopes = {};
