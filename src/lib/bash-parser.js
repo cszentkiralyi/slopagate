@@ -96,26 +96,60 @@ function restoreHeredocs(text, replacements) {
   return text.replace(/\u0000H(\d+)\u0000/g, (m, idx) => replacements.get(`\u0000H${idx}\u0000`) || m);
 }
 
+// Splits on compound separators (&&, ||, ;, |) while treating quoted
+// regions as opaque: separators inside 'single' or "double" quotes (or
+// after a backslash) belong to the argument and must not split the command.
+// Without this, script bodies like node -e "for(i=0;i<3;i++) ..." get
+// shredded at their ; and , punctuation, producing garbage sub-commands
+// that the permission gate then rejects.
 function splitCompound(raw) {
   const commands = [];
   let current = '';
+  let quote = null;
   let i = 0;
 
   while (i < raw.length) {
-    const match = raw.slice(i).match(SEPARATOR_PATTERN);
+    const ch = raw[i];
 
-    if (match && match.index === 0) {
-      // Found a separator at current position
-      const sep = match[0];
-      if (current.trim()) commands.push(current.trim());
-      i += sep.length;
-      // skip whitespace after separator
-      while (i < raw.length && /\s/.test(raw[i])) i++;
-      current = '';
+    if (quote) {
+      current += ch;
+      if (ch === '\\' && quote === '"' && i + 1 < raw.length) {
+        current += raw[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i++;
       continue;
     }
 
-    current += raw[i];
+    if (ch === '\\') {
+      // Escape: keep the escaped char (and the backslash, as tokenizer does)
+      current += ch;
+      if (i + 1 < raw.length) { current += raw[i + 1]; i += 2; continue; }
+      i++;
+      continue;
+    }
+
+    if (ch === '\'' || ch === '"') {
+      quote = ch;
+      current += ch;
+      i++;
+      continue;
+    }
+
+    if (ch === '&' || ch === '|' || ch === ';') {
+      if (current.trim()) commands.push(current.trim());
+      current = '';
+      // consume a full separator (&&, ||)
+      if ((ch === '&' || ch === '|') && raw[i + 1] === ch) i++;
+      i++;
+      // skip whitespace after separator
+      while (i < raw.length && /\s/.test(raw[i])) i++;
+      continue;
+    }
+
+    current += ch;
     i++;
   }
 
@@ -318,7 +352,7 @@ function parseCommand(input) {
   const raw = restoreHeredocs(input, _currentHeredocs);
   const tokens = tokenize(raw);
   if (tokens.length === 0) {
-    return { input, raw, gate: raw.trim(), tokens: [], command: null, subcommand: null, flags: [], paths: [], redirects: [] };
+    return { input, raw, gate: raw.trim(), tokens: [], command: null, subcommand: null, flags: [], paths: [], redirects: [], hasHeredoc: false };
   }
 
   let command = tokens[0];
@@ -352,7 +386,7 @@ function parseCommand(input) {
     }
   }
 
-  return { input, raw, gate: gateForm(tokens), tokens, command, subcommand, flags, paths, redirects };
+  return { input, raw, gate: gateForm(tokens), tokens, command, subcommand, flags, paths, redirects, hasHeredoc: tokens.some(t => t.startsWith('<<')) };
 }
 
 function isRedirect(tok) {
@@ -367,7 +401,7 @@ function isRedirect(tok) {
     || tok.startsWith('<') || tok.startsWith('<<');
 }
 
-const WRITE_REDIRECT_RE = /^>>?>$/;
+const WRITE_REDIRECT_RE = new RegExp(String.raw`^>>?$`);
 
 function hasWriteRedirects(parsed) {
   return parsed.redirects.some(r => WRITE_REDIRECT_RE.test(r));
@@ -443,13 +477,19 @@ function parse(input) {
   }
 
   _currentHeredocs = protectHeredocs(raw).replacements;
-  const { masked } = protectHeredocs(raw);
+  const { masked, replacements } = protectHeredocs(raw);
+  _currentHeredocs = replacements;
   const segments = splitByNewlines(masked);
   const compoundParts = [];
   for (const seg of segments) {
     compoundParts.push(...splitCompound(seg));
   }
-  const commands = compoundParts.map(part => parseCommand(part));
+  const commands = compoundParts
+    .map(part => parseCommand(part))
+    // Drop empty-argument-only commands (e.g. `''""` tokenizes to a single
+    // empty string, yielding command: null). Real shells treat these as
+    // no-ops; the permission gate must not see them as garbage commands.
+    .filter(cmd => cmd.command !== null);
 
   return { raw, commands };
 }

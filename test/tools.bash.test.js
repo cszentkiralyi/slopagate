@@ -94,6 +94,44 @@ test('permissions() dedupes repeated denials and truncates long names', (t) => {
   t.assert.ok(!perms[0].message.includes('x'.repeat(41)));
 });
 
+// ===== Write-Redirect Hint Tests =====
+// toolHint takes a parsed command object; helper parses first.
+const parseBash = require('../src/lib/bash-parser');
+const hintFor = (command) => bashTool.toolHint(parseBash(command).commands[0]);
+
+
+
+test('echo > file hints Edit instead of nothing', (t) => {
+  const hint = hintFor('echo hello > out.txt');
+  assert.ok(hint);
+  t.assert.equal(hint.hint, 'Edit');
+});
+
+test('cat >> file (no heredoc) hints Edit', (t) => {
+  const hint = hintFor('cat extra.txt >> combined.txt');
+  assert.ok(hint);
+  t.assert.equal(hint.hint, 'Edit');
+});
+
+test('compute command with write redirect gets no hint', (t) => {
+  // node script > out.txt: the write is a side effect, not authored text
+  const hint = hintFor('node script.js > out.txt');
+  t.assert.equal(hint, undefined);
+});
+
+test('cat heredoc still hits the cat <<* hint', (t) => {
+  const cmd = parseBash("cat > notes.md <<'EOF'\nhello\nEOF").commands[0];
+  const hint = bashTool.toolHint(cmd);
+  assert.ok(hint);
+  t.assert.equal(hint.hint, 'Edit');
+});
+
+test('plain cat read keeps Read hint', (t) => {
+  const hint = hintFor('cat file.txt');
+  assert.ok(hint);
+  t.assert.equal(hint.hint, 'Read');
+});
+
 // ===== Tool Hint Tests =====
 test('Tool hints for cat commands suggest read tool', (t) => {
   const hintMatch = BashTool.TOOL_HINTS.find(({ pattern }) => {
@@ -195,28 +233,4 @@ test('handler rejects non-permitted commands even with user scopes', async (t) =
   t.assert.ok(result.includes('not allowed'));
 });
 
-// Note: These tests reference a message() method that accepts an array of tool calls,
-// which hasn't been implemented on BashTool. Leaving them as TODOs for future work.
-/*
-test('permissionGate allows commands from user scopes', (t) => {
-  bashTool.readonly = false;
-  const result = bashTool.message([
-    { args: { command: 'node --test foo.test.js' } },
-    { args: { command: 'git log HEAD ' } }
-  ]);
-  t.assert.ok(result.includes('Executing 2 commands'));
-  t.assert.ok(result.includes('node'));
-  t.assert.ok(result.includes('git'));
-});
 
-test('message filters out non-permitted commands', (t) => {
-  bashTool.readonly = false;
-  const result = bashTool.message([
-    { args: { command: 'node --test foo.test.js' } },
-    { args: { command: 'cat file.txt' } },
-    { args: { command: 'git status ' } }
-  ]);
-  t.assert.ok(result.includes('2 commands'));
-  t.assert.ok(!result.includes('cat'));
-});
-*/

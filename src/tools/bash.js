@@ -50,6 +50,11 @@ class BashTool extends Tool {
     { pattern: 'grep *', hint: 'Search' },
   ];
 
+  // Write-redirected commands whose output is a literal body: the model is
+  // writing text to a file, so steer it to Edit (exact-match edits, clean
+  // per-path permission scope) instead of heredoc/echo redirection.
+  static WRITE_HINT_CMDS = new Set(['cat', 'echo', 'printf']);
+
   constructor(props) {
     super(props || {});
     Object.assign(this, props);
@@ -93,9 +98,19 @@ class BashTool extends Tool {
     return BashTool.SAFE_BASH_CMDS.some(matches);
   }
 
-  toolHint(command) {
+  // Hint selection is structural: a write redirect (> / >>) means the model
+  // is writing a file. When the command's body is literal text (echo, printf,
+  // heredoc cat — i.e. it's not in the computing-command list), hint Edit.
+  // Compute-with-redirect (node script > out) falls through to normal hints.
+  static COMPUTE_CMDS = new Set(['node', 'sqlite3', 'python', 'python3']);
+
+  toolHint(cmd) {
+    const hasWriteRedirect = parseBash.hasWriteRedirects(cmd);
+    if (hasWriteRedirect && !BashTool.COMPUTE_CMDS.has(cmd.command)) {
+      return { hint: 'Edit' };
+    }
     return BashTool.TOOL_HINTS.find(({ pattern }) =>
-      BashTool.#matchesPattern(pattern, command));
+      BashTool.#matchesPattern(pattern, cmd.gate));
   }
 
   // Human-readable, bounded name for error messages. Never echo long
@@ -176,7 +191,7 @@ class BashTool extends Tool {
 
       if (!this.permissionGate(gate)) {
         const name = BashTool.#describeCommand(cmd);
-        const hintMatch = this.toolHint(gate);
+        const hintMatch = this.toolHint(cmd);
         const message = hintMatch
           ? `Error: command "${name}" not allowed, use "${hintMatch.hint}" tool instead`
           : `Error: command "${name}" not allowed.`;

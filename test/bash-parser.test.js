@@ -327,3 +327,151 @@ test('handles newlines inside single quotes', (t) => {
   assert.deepStrictEqual(result.commands[0].flags, ['-m']);
   assert.deepStrictEqual(result.commands[0].paths, ['VIBE: fix\n\nSmall change']);
 });
+
+// ===== Quoted separators (fix: script bodies must not be shredded) =====
+
+test('semicolons and commas inside double quotes do not split', (t) => {
+  const result = parse('node -e "const x = 1; console.log(x, x)"');
+  assert.strictEqual(result.commands.length, 1);
+  assert.strictEqual(result.commands[0].command, 'node');
+  assert.deepStrictEqual(result.commands[0].tokens, ['node', '-e', 'const x = 1; console.log(x, x)']);
+});
+
+test('for-loop script body with ; and < > stays one command', (t) => {
+  const result = parse('node -e "for(let i = 0; i < 3; i++){ console.log(i); }"');
+  assert.strictEqual(result.commands.length, 1);
+  assert.strictEqual(result.commands[0].command, 'node');
+  assert.strictEqual(result.commands[0].tokens[1], '-e');
+  assert.strictEqual(result.commands[0].tokens[2], 'for(let i = 0; i < 3; i++){ console.log(i); }');
+});
+
+test('script body with ? : && inside quotes is not split', (t) => {
+  const result = parse('node -e "const a = true ? 1 : 2; if (a && a) console.log(a);"');
+  assert.strictEqual(result.commands.length, 1);
+  assert.strictEqual(result.commands[0].command, 'node');
+});
+
+test('semicolon inside single quotes does not split', (t) => {
+  const result = parse("echo 'a;b|c&&d'");
+  assert.strictEqual(result.commands.length, 1);
+  assert.deepStrictEqual(result.commands[0].paths, ['a;b|c&&d']);
+});
+
+test('real separators outside quotes still split', (t) => {
+  const result = parse('node -e "console.log(1)"; git status');
+  assert.strictEqual(result.commands.length, 2);
+  assert.strictEqual(result.commands[0].command, 'node');
+  assert.strictEqual(result.commands[1].command, 'git');
+  assert.strictEqual(result.commands[1].subcommand, 'status');
+});
+
+test('trailing semicolon after quoted script yields no empty command', (t) => {
+  const result = parse('node -e "console.log(1);"');
+  assert.strictEqual(result.commands.length, 1);
+  assert.strictEqual(result.commands[0].command, 'node');
+});
+
+test('unbalanced quote inside script does not leak into later commands', (t) => {
+  // Previously: 'it\'s' toggled the splitter into quote mode and swallowed
+  // the '&& ls' that followed. Balanced quoting must keep both commands.
+  const result = parse('echo "it\'s fine" && ls');
+  assert.strictEqual(result.commands.length, 2);
+  assert.strictEqual(result.commands[0].command, 'echo');
+  assert.strictEqual(result.commands[1].command, 'ls');
+});
+
+test('escaped double quote inside double-quoted script', (t) => {
+  const result = parse('node -e "console.log(\\"a;b\\"); console.log(2)"');
+  assert.strictEqual(result.commands.length, 1);
+  assert.strictEqual(result.commands[0].command, 'node');
+  assert.strictEqual(result.commands[0].tokens[2], 'console.log("a;b"); console.log(2)');
+});
+
+// ===== Fuzz tests =====
+// Property-style checks over randomly generated token soup. The invariants
+// are what the parser must guarantee regardless of input:
+//   1. No empty or malformed commands (the `command "" not allowed` class).
+//   2. No NUL bytes leak out of heredoc masking into tokens.
+//   3. Quotes are balanced within each token; no token ends mid-quote.
+//   4. Parsing is deterministic (same input -> same result).
+// Seeded PRNG so any failure is reproducible.
+
+function seededRandom(seed) {
+  let state = seed >>> 0;
+  return function () {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+const FUZZ_ALPHABET = [
+  'a', 'b', 'x', '1', '2', ' ', '  ', '\t', '\n',
+  ';', '&&', '||', '|', '&',
+  '"', "'", '\\', '$',
+  'foo', 'bar', 'a;b', 'a&&b', 'echo', 'cat', 'node', '-e', '>', '>>',
+  '"foo"', "'bar'", '"a;b"', "'a&&b'", '"unbalanced', "'unbalanced",
+  '<<EOF', 'EOF', '"a\\"b"', '\\;', '""', "''",
+];
+
+function fuzzCommand(rand) {
+  const len = 2 + Math.floor(rand() * 14);
+  let out = '';
+  for (let i = 0; i < len; i++) {
+    out += FUZZ_ALPHABET[Math.floor(rand() * FUZZ_ALPHABET.length)];
+    if (rand() < 0.35) out += ' ';
+  }
+  return out;
+}
+
+test('fuzz: random token soup never produces empty/garbage commands', (t) => {
+  const rand = seededRandom(0xC0FFEE);
+  for (let iter = 0; iter < 1000; iter++) {
+    const input = fuzzCommand(rand);
+    const result = parse(input);
+    if (result.commands.length === 0) continue; // empty input, fine
+    for (const cmd of result.commands) {
+      assert.ok(cmd.command, `fuzz iter ${iter}: null command for input ${JSON.stringify(input)}`);
+      assert.ok(cmd.tokens.length > 0, `fuzz iter ${iter}: empty tokens for input ${JSON.stringify(input)}`);
+      assert.ok(!cmd.gate.includes('\u0000'), `fuzz iter ${iter}: NUL leaked into gate for input ${JSON.stringify(input)}`);
+      for (const tok of cmd.tokens) {
+        assert.ok(!tok.includes('\u0000'), `fuzz iter ${iter}: NUL leaked into token ${JSON.stringify(tok)} from input ${JSON.stringify(input)}`);
+      }
+    }
+  }
+});
+
+test('fuzz: real separators outside quotes always split commands', (t) => {
+  const rand = seededRandom(0xBADF00D);
+  // Build inputs by joining quoted/unquoted segments with ; or && outside
+  // quotes. Every join point is a real separator, so the parser must never
+  // produce fewer commands than join points + 1 (it may produce more only
+  // if a segment itself contains separators, which this generator avoids).
+  for (let iter = 0; iter < 1000; iter++) {
+    const segments = 2 + Math.floor(rand() * 3);
+    const parts = [];
+    for (let s = 0; s < segments; s++) {
+      // Alternating quoted / unquoted segments; quoted bodies contain
+      // separators that must NOT split.
+      const body = s % 2 === 0
+        ? `a;b|c&&${s}`   // quoted: must stay together
+        : `plain${s}`;     // unquoted: plain token
+      parts.push(s % 2 === 0 ? `"${body}"` : body);
+    }
+    const sep = rand() < 0.5 ? ' ; ' : ' && ';
+    const input = parts.join(sep);
+    const result = parse(input);
+    assert.strictEqual(result.commands.length, segments,
+      `fuzz iter ${iter}: expected ${segments} commands from ${JSON.stringify(input)}, got ${result.commands.length}`);
+  }
+});
+
+test('fuzz: parsing is deterministic', (t) => {
+  const rand = seededRandom(0xDEADBEEF);
+  for (let iter = 0; iter < 500; iter++) {
+    const input = fuzzCommand(rand);
+    const a = parse(input);
+    const b = parse(input);
+    assert.deepStrictEqual(a.commands.map(c => c.tokens), b.commands.map(c => c.tokens),
+      `fuzz iter ${iter}: non-deterministic parse of ${JSON.stringify(input)}`);
+  }
+});
