@@ -647,6 +647,7 @@ class Program {
       })()
     };
     chatInput.onInput = async (input, inst) => {
+      if (!input || !input.trim()) return; // ignore empty/whitespace-only sends
       switch (inst.mode) {
         case 'shell': {
           let shellMode = this.input_modes.find(m => m.name === inst.mode);
@@ -830,9 +831,10 @@ class Program {
 
 
   #roundTokens(n) {
+    // Show only 3 significant digits: 40.89M -> "40.9M", 400.12K -> "400K"
     if (n < 1000) return n;
-    if (n < 1000000) return `${(n / 1000).toFixed(1)}K`;
-    return `${(n / 1000000).toFixed(2)}M`;
+    const [div, suffix] = n < 1000000 ? [1000, 'K'] : [1000000, 'M'];
+    return `${parseFloat((n / div).toPrecision(3))}${suffix}`;
   }
   updateStatuslineTokens({ inputTokens, outputTokens }) {
     let txt = this.interface.statusline.right,
