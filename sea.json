@@ -10,6 +10,9 @@
     "SYSTEM.md": "assets/SYSTEM.md",
     "skills/init/SKILL.md": "assets/skills/init/SKILL.md",
     "skills/plan/SKILL.md": "assets/skills/plan/SKILL.md",
-    "skills/code-review/SKILL.md": "assets/skills/code-review/SKILL.md"
+    "skills/code-review/SKILL.md": "assets/skills/code-review/SKILL.md",
+    "skills/introspection/SKILL.md": "assets/skills/introspection/SKILL.md",
+    "skills/introspection/authoring-skills.md": "assets/skills/introspection/authoring-skills.md",
+    "skills/introspection/session-history.md": "assets/skills/introspection/session-history.md"
   }
 }
