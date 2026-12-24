@@ -89,10 +89,10 @@ test('all oversized messages are trimmed regardless of role', (t) => {
 });
 
 // ===== Fractional max (config.max <= 1) =====
-// Fractional budgets are token budgets: max * context_window * 3.5 chars.
+// Fractional budgets are token budgets: max * context_window tokens.
 
-test('fractional max is computed against the context window in tokens', (t) => {
-  // max 1/10 of a 1000-token window => 3500 chars of budget
+test('fractional max is a token budget against the context window', (t) => {
+  // max 1/10 of a 1000-token window => 100 tok => ~350 chars budget.
   const content = 'A'.repeat(5000);
   const messages = [
     mkTool('fetchData', content),
@@ -103,11 +103,14 @@ test('fractional max is computed against the context window in tokens', (t) => {
 
   const trimmed = result.messages[0].content;
   assert.ok(trimmed.includes(TRIM_MSG));
-  assert.ok(trimmed.length - TRIM_MSG.length <= 4200);
+  // Trimmed down to roughly the token budget (estimate = ceil(len/3.5)).
+  assert.ok(Math.ceil(trimmed.length / 3.5) <= 100,
+    `expected <= 100 tok, got ${Math.ceil(trimmed.length / 3.5)}`);
 });
 
 test('fractional max scales with context_window', (t) => {
-  // Same content, larger window: 1/10 of 20000 tokens => 70000 chars, no trim
+  // Same content, larger window: 1/10 of 20000 tokens => 2000 tok => 7000
+  // chars of budget; 5000 chars is under it, no trim.
   const content = 'A'.repeat(5000);
   const messages = [ mkTool('fetchData', content) ];
 

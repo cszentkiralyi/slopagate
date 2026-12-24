@@ -67,6 +67,19 @@ class Agent {
       Hooks.emit('before_agent_iteration', { context: this.context, iteration });
       iteration++;
 
+      // Overflow guard: if the context can't fit the next request, don't
+      // send a doomed one. Notify the user and end the turn; compaction
+      // stays manual (/compact) because it costs an LLM turn.
+      const windowTokens = this.config.get('context_window');
+      const overflow = this.config.get('context_overflow_limit')
+        || (windowTokens ? 0.95 : null);
+      if (overflow && windowTokens && this.context.estimates.total > windowTokens * overflow) {
+        const pct = Math.round(100 * this.context.estimates.total / windowTokens);
+        Logger.log(`Agent.startTurn: context overflow (${this.context.estimates.total}/${windowTokens} tok), skipping request`);
+        this.callbacks?.onOverflow?.({ saturation: pct / 100 });
+        break;
+      }
+
       // Send context to model endpoint
       try {
         response = await this.sendToEndpoint(this.context, abortController);

@@ -282,6 +282,14 @@ class Harness {
           return await this.handleToolCalls(toolCalls);
         },
         onModelContent: (content) => Events.emit('model:content', { content }),
+        // Agent skips a doomed request when the context can't fit; tell the
+        // user instead of failing at the endpoint.
+        onOverflow: ({ saturation }) => {
+          this.emitCommandMessage(
+            `Context at ${Math.round(saturation * 100)}% of the window — skipping request. Run /compact (or send a new message to trigger compaction) to continue.`
+          );
+          Events.emit('model:content', { done: true, content: ANSI.fg(`Context at ${Math.round(saturation * 100)}% — run /compact or send a message to compact.`, 160) });
+        },
         onTurnEnd: (aborted) => {
           Events.emit('turn:user', aborted ? { interrupted: true } : {});
           this.saveSession();
