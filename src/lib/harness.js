@@ -308,8 +308,14 @@ class Harness {
 
     // Register hook handler to persist messages to session context
     Hooks.on('before_message_add', (message) => {
-      // Skip messages with falsy content
-      if (!message || !message.content || (typeof message.content === 'string' && !message.content.trim())) {
+      // Skip genuinely empty messages. An assistant response carrying only
+      // tool_calls has null content — skipping it persisted every pure
+      // tool-call step as a result with no matching call, so the session
+      // transcript lost all its calls (and resume's sanitizeOrphans then
+      // dropped the now-unpaired results).
+      const hasText = !!message?.content
+        && (typeof message.content !== 'string' || !!message.content.trim());
+      if (!hasText && !(Array.isArray(message?.tool_calls) && message.tool_calls.length)) {
         return;
       }
       this.session.context.add(message);
