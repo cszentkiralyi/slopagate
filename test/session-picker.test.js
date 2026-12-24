@@ -212,6 +212,22 @@ test('saveSession preserves an existing name across saves', () => withTempIndex(
   assert.equal(entry.summary, 'hello');         // summary still refreshed
 }));
 
+// --- Resume: summary role conversion ---
+
+test('readSession converts persisted summary roles to user for the API', () => withTempIndex(() => {
+  const lines = [
+    { role: 'user', content: 'Old Q1' },
+    { role: 'assistant', content: 'Old A1' },
+    { role: 'summary', content: 'Context summary here' },
+    { role: 'user', content: 'New Q2' }
+  ].map(l => JSON.stringify(l)).join('\n') + '\n';
+  fs.writeFileSync(path.join(SessionManager.HISTORY_DIR, 'a.jsonl'), lines);
+  const messages = new SessionManager().readSession('a');
+  assert.equal(messages.filter(m => m.role === 'summary').length, 0);
+  assert.equal(messages[2].role, 'user');
+  assert.equal(messages[2].content, 'Context summary here');
+}));
+
 // --- Index repair ---
 
 test('mergeEntries keeps earliest created and latest modified', () => {

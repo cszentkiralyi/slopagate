@@ -396,7 +396,26 @@ class SessionManager {
 
     // Tolerate corrupt lines rather than throwing mid-resume
     const messages = SessionManager.readJsonl(filePath);
-    return SessionManager.sanitizeOrphans(messages);
+    return SessionManager.sanitizeOrphans(
+      SessionManager.convertSummaryRoles(messages)
+    );
+  }
+
+  /**
+   * Convert persisted compaction summaries (role: 'summary', an internal
+   * marker that the summary supersedes everything before it) into the
+   * user-message representation the API accepts. Summaries stay marked as
+   * 'summary' in the session file; only this in-memory resume load is
+   * converted — chat_summary produces this same shape on the first fork.
+   * @param {{role: string, content: unknown}[]} messages
+   * @returns {{role: string, content: unknown}[]}
+   */
+  static convertSummaryRoles(messages) {
+    return (messages || []).map(msg =>
+      msg && msg.role === 'summary'
+        ? { ...msg, role: 'user' }
+        : msg
+    );
   }
 
   /**

@@ -613,7 +613,9 @@ class Harness {
     let summaryContent = summaryResponse.content;
     Logger.log(`Harness: compact summary = ${summaryContent}`);
 
-    // Add to session context with role "summary" — hidden from UI, for agent awareness only
+    // Add to session context with role "summary" — marks in history that it
+    // supersedes everything before it; chat_summary promotes it to a user
+    // message on every fork so only valid API roles reach the endpoint.
     this.session.context.add({
       role: 'summary',
       content: summaryContent
