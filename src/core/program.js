@@ -469,6 +469,36 @@ class Program {
     // Render last 5 turns if we resumed a session
     if (this.session?.messages && this.session.messages.length) {
       const cutoff = recentTurnsCutoff(this.session.messages, 5);
+      // A single user turn spans several stored assistant messages (one per
+      // model iteration), each carrying its own tool_calls. Live, the
+      // aggregator folds consecutive calls into one self-updating line; replay
+      // has to do the same, or read+read+edit shows up as three "read 1 file"
+      // lines. A stretch of tool calls ends — and a new summary line starts —
+      // whenever the model says something visible to the user, so
+      // "read, read, edit, <message>, edit" replays as three lines.
+      let turnCalls = [];
+      let turnSummaryMsg = null;
+      // Add or update the current stretch's line from the accumulated calls.
+      // StructuredMessage only re-renders via its subject setter, so writing
+      // .content directly updates nothing visible.
+      const renderTurnSummary = () => {
+        if (!turnCalls.length) return;
+        const calls = turnCalls.map(({ name }) => {
+          const tool = this.harness.toolbox.get(name);
+          return { name, nounSingular: tool?.nounSingular, nounPlural: tool?.nounPlural };
+        });
+        const text = summarizeToolCalls(calls);
+        if (!text) return;
+        const colored = ANSI.fg(text, 248);
+        if (!turnSummaryMsg) {
+          turnSummaryMsg = this.interface.addMessage({ role: 'tool', content: colored });
+        } else {
+          turnSummaryMsg.subject = colored;
+        }
+      };
+      // Close the current stretch: the line is final, and subsequent calls
+      // accumulate into a fresh one.
+      const endToolStretch = () => { turnCalls = []; turnSummaryMsg = null; };
       for (const msg of this.session.messages.slice(cutoff)) {
         // Only show user and model messages in the chat history —
         // tool messages are ephemeral UI elements that get regenerated,
@@ -479,22 +509,37 @@ class Program {
         // verbosity, so the model's references to its work make sense.
         if (msg.role !== 'user' && msg.role !== 'model' && msg.role !== 'assistant') continue;
         if (isHiddenFromUser(msg)) continue;
+        // A user message — or the model's own visible text — ends the
+        // current stretch of tool calls.
+        if (msg.role === 'user') endToolStretch();
         // Map 'assistant' (API role) to 'model' (UI role)
         const role = msg.role === 'assistant' ? 'model' : msg.role;
-        if (role === 'model' && msg.tool_calls?.length) {
-          const calls = msg.tool_calls.map(tc => {
-            const name = tc.function?.name;
-            const tool = this.harness.toolbox.get(name);
-            return { name, nounSingular: tool?.nounSingular, nounPlural: tool?.nounPlural };
-          });
-          const text = summarizeToolCalls(calls);
-          if (text) this.interface.addMessage({ role: 'tool', content: ANSI.fg(text, 248) });
+        if (role === 'model') {
+          // Text first, then calls: an iteration usually carries both, and the
+          // visible text is what ends the previous stretch. Handling calls
+          // first used to skip this entirely, collapsing the whole turn into
+          // one line.
+          const trimmed = (msg.content || '').trim();
+          if (trimmed) {
+            this.interface.addMessage({ role: 'model', content: this.md.toAnsi(trimmed) });
+            endToolStretch();
+          }
+          if (msg.tool_calls?.length) {
+            for (const tc of msg.tool_calls) {
+              const name = tc.function?.name;
+              if (name) turnCalls.push({ name });
+            }
+            // Update the stretch's line in place as calls accumulate, so
+            // replay grows ("read 1 file" -> "read 2 files, edited 1 file")
+            // exactly like the live aggregator does.
+            renderTurnSummary();
+          }
+          continue;
         }
-        const trimmed = role === 'model' ? (msg.content || '').trim() : msg.content;
-        if (role === 'model' && !trimmed) continue;
-        const content = role === 'model' ? this.md.toAnsi(trimmed) : Interface.CLI_PROMPT + msg.content;
-        this.interface.addMessage({ role, content });
+        this.interface.addMessage({ role, content: Interface.CLI_PROMPT + msg.content });
       }
+      // Trailing calls after the last visible message still need their line.
+      endToolStretch();
       this.interface.draw();
     }
 
