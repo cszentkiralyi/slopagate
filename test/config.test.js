@@ -47,10 +47,54 @@ test('Config: nested setting replaces a scalar at that path', () => {
 test('Config: bundled defaults file covers every documented setting', () => {
   const fs = require('node:fs');
   const path = require('node:path');
-  const defaults = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'config.defaults.json'), 'utf8'));
+  const defaults = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'assets', 'config.defaults.json'), 'utf8'));
   assert.ok(defaults.port && defaults.context_window);
   assert.equal(defaults.toolOutput.default.mode, 'adaptive');
-  for (const [tool, cfg] of Object.entries(defaults.toolOutput)) {
-    assert.ok(typeof cfg.mode === 'string', tool + ' has a mode');
-  }
+  // Per-tool entries are opt-in. Shipping defaults for every tool would pin
+  // each one to the global mode, so a user changing toolOutput.default.mode
+  // would see nothing change.
+  assert.equal(defaults.toolOutput.tools, undefined);
+  // The default mode must be one the renderer actually implements.
+  assert.ok(require('../src/lib/grouping.js').MODES.includes(defaults.toolOutput.default.mode));
+});
+
+test('Config: toolOutputMode resolves per-tool, then default, then fallback', () => {
+  const c = new Config({
+    toolOutput: {
+      default: { mode: 'summary' },
+      tools: { Bash: { mode: 'barrier' }, Read: { mode: 'list' } },
+    },
+  });
+  assert.equal(c.toolOutputMode('Bash'), 'barrier');
+  assert.equal(c.toolOutputMode('Read'), 'list');
+  // Unconfigured tool falls back to the global default.
+  assert.equal(c.toolOutputMode('Grep'), 'summary');
+  assert.equal(c.toolOutputMode('Grep', 'adaptive'), 'summary');
+
+  // Config keys are matched against the registered tool name, not the file.
+  const i = new Config({ toolOutput: { tools: { search: { mode: 'coalesce' } } } });
+  assert.equal(i.toolOutputMode('Search'), 'coalesce');
+
+  // Missing config entirely.
+  assert.equal(new Config({}).toolOutputMode('Bash'), 'adaptive');
+  assert.equal(new Config({}).toolOutputMode('Bash', 'barrier'), 'barrier');
+  // Garbage in the file must not leak a non-string mode into the renderer.
+  assert.equal(new Config({ toolOutput: { tools: { Bash: 'nope' } } }).toolOutputMode('Bash'), 'adaptive');
+});
+
+test('Config: merge is recursive, so per-tool user settings keep their siblings', () => {
+  const c = new Config({ toolOutput: { default: { mode: 'adaptive' }, tools: { Bash: { mode: 'adaptive' }, Read: { mode: 'adaptive' } } } });
+  c.merge({ toolOutput: { tools: { Bash: { mode: 'barrier' } } } });
+  assert.equal(c.get('toolOutput.tools.Bash.mode'), 'barrier');
+  assert.equal(c.get('toolOutput.tools.Read.mode'), 'adaptive');
+  assert.equal(c.get('toolOutput.default.mode'), 'adaptive');
+  // A user overriding the global mode is the common case; it must survive,
+  // and must not disturb a tool that was pinned explicitly.
+  c.merge({ toolOutput: { default: { mode: 'list' } } });
+  assert.equal(c.toolOutputMode('Bash'), 'barrier');
+  assert.equal(c.toolOutputMode('Grep'), 'list');
+  // Scalars and arrays replace rather than merge.
+  c.merge({ think: true, yolo_mode: false });
+  assert.equal(c.get('think'), true);
+  assert.equal(c.get('yolo_mode'), false);
 });

@@ -66,7 +66,7 @@ async function askWhilePaused(harness, id, ask) {
     resume?.();
   }
 }
-const { MessageAggregator, summarizeToolCalls } = require('../lib/aggregator.js');
+const { groupToolCalls, MODES } = require('../lib/grouping.js');
 
 class Program {
   /**
@@ -178,8 +178,92 @@ class Program {
   #currentMessageId = null;
   #modelTurnSpinner = null;
   #commandSpinner = null;
-  #aggregator = null;
+  // Live tool-call grouping: accumulated `tool:message` events and the
+  // display items (message instances) rendered from them, keyed by group
+  // key. Replaced wholesale on reset (user message, turn end, config change).
+  #liveToolEvents = [];
+  #toolGroups = new Map();
   #currentSpinnerPhrase = null;
+
+  /**
+   * Append one item produced by groupToolCalls to the interface and record
+   * its message instance under `item.key`, so the next pass can re-shape
+   * it in place. Coalesce/count items carry only `text`; the rest are
+   * structured subject (+ optional body) messages. StructuredMessage
+   * re-renders through its subject setter, so a bare `content` assignment
+   * on it would update nothing visible.
+   */
+  #appendToolItem(item) {
+    const msg = item.kind === 'count' || (!item.subject && !item.body)
+      ? this.interface.addMessage({ role: 'tool', content: ANSI.fg(item.text, 248) })
+      : this.interface.addMessage({
+          role: 'tool',
+          callId: item.callId,
+          subject: item.subject,
+          ...(item.body && { body: item.body }),
+          ...(item.state && { state: item.state }),
+        });
+    this.#toolGroups.set(item.key, msg);
+  }
+
+  // Noun pairs for the registered tools, keyed by tool name. Nouns are never
+  // persisted, so this is what the replay/scroller paths re-supply to
+  // groupToolCalls; the built-in TOOL_NOUNS table is the fallback when a tool
+  // declares none of its own.
+  #toolNouns() {
+    const nouns = {};
+    for (const tool of this.harness.toolbox.all()) {
+      nouns[tool.name] = [tool.nounSingular, tool.nounPlural];
+    }
+    return nouns;
+  }
+
+  /**
+   * Re-render the live tool-call stretch from the accumulated events.
+   *
+   * groupToolCalls is pure and replayable, so every event re-runs the whole
+   * stretch (the event log is bounded by a reset, and tools per turn are few,
+   * so the cost is trivial) and the result is synced onto the interface:
+   * existing items are re-shaped in place (a group can grow, shrink, or split
+   * after a barrier), new keys are appended, stale ones removed.
+   */
+  #renderToolGroups() {
+    if (!this.#liveToolEvents.length) return;
+    const { items, removed } = groupToolCalls(this.#liveToolEvents, {
+      mode: this.config.toolOutputMode(null, 'adaptive'),
+      tools: this.config.get('toolOutput.tools', {}),
+      nouns: this.#toolNouns(),
+    });
+    const live = new Set(items.map(i => i.key));
+    for (const [key, msg] of this.#toolGroups) {
+      if (!live.has(key)) {
+        this.interface.removeMessage(msg);
+        this.#toolGroups.delete(key);
+      }
+    }
+    for (const item of items) {
+      const existing = this.#toolGroups.get(item.key);
+      if (!existing) {
+        this.#appendToolItem(item);
+        continue;
+      }
+      if (item.kind === 'count' || (!item.subject && !item.body)) {
+        // StructuredMessage only re-renders via its subject setter.
+        existing.subject = ANSI.fg(item.text, 248);
+      } else {
+        existing.subject = item.subject;
+        if (item.body !== undefined) existing.body = item.body;
+        if (item.state) existing.state = item.state;
+      }
+    }
+  }
+
+  // Clear the live stretch. Existing messages stay on screen (history);
+  // subsequent tool calls start a fresh stretch of groups.
+  #resetToolGroups() {
+    this.#liveToolEvents = [];
+    this.#toolGroups.clear();
+  }
 
   static SPINNER_MESSAGES = [
     { present: 'Autofilling', past: 'Autofilled' },
@@ -239,11 +323,19 @@ class Program {
     // Defaults: bundled config.defaults.json documents every setting and its
     // default. It's a real config.json shape, so it doubles as the template
     // users can copy. Read from disk normally, or from a SEA asset when bundled.
-    let defaults;
+    let defaults = {};
     try {
-      defaults = JSON.parse(fsSync.readFileSync(path.join(__dirname, '..', 'config.defaults.json'), 'utf8'));
-    } catch {
-      defaults = {};
+      // Bundled builds have no source tree on disk; the file ships as a SEA
+      // asset instead (see sea.json), read the same way skills are. getAsset
+      // throws when we're not in a SEA, so check isSea() first.
+      const raw = sea.isSea()
+        ? sea.getAsset('config.defaults.json', 'utf-8')
+        : fsSync.readFileSync(path.join(__dirname, '..', '..', 'assets', 'config.defaults.json'), 'utf8');
+      defaults = JSON.parse(raw);
+    } catch (err) {
+      // A missing or corrupt defaults file shouldn't brick startup, but it
+      // should be visible rather than silently emptying every default.
+      Logger.error('Could not load config defaults:', err.message);
     }
     const configData = {
       ...defaults,
@@ -259,16 +351,10 @@ class Program {
     } catch {
       userConfig = {};
     }
-    // Deep-ish merge so a user setting one toolOutput entry doesn't wipe the
-    // other tools' defaults.
-    Object.entries(userConfig).forEach(([k, v]) => {
-      if (v && typeof v === 'object' && !Array.isArray(v)
-        && configData[k] && typeof configData[k] === 'object') {
-        configData[k] = { ...configData[k], ...v };
-      } else {
-        configData[k] = v;
-      }
-    });
+    // Nested merge so a user setting one toolOutput.tools entry doesn't wipe
+    // the other tools' defaults. The merged object is configData itself.
+    this.config = new Config(configData);
+    this.config.merge(userConfig);
     // Env
     if (process.env.SLOP_PROJECT_DIR) configData.slop_dir = process.env.SLOP_PROJECT_DIR;
     if (process.env.SLOP_PORT) configData.port = parseInt(process.env.SLOP_PORT, 10);
@@ -281,11 +367,7 @@ class Program {
     configData.todo_create_threshold = configData.todo_create_threshold ?? 3;
     configData.todo_edit_threshold = configData.todo_edit_threshold ?? 4;
     configData.todo_confirm_threshold = configData.todo_confirm_threshold ?? 5;
-    // Tool verbosity: 'aggregated' (default, groups calls with details)
-    // or 'minimal' (one self-updating line: "searched 2 patterns, read 1 file").
-    // A 'verbose' mode may come later.
-    configData.tool_verbosity = configData.tool_verbosity ?? 'aggregated';
-    let config = this.config = new Config(configData);
+    let config = this.config;
     
     
     this.skills = new Skills();
@@ -461,84 +543,76 @@ class Program {
     });
     // Auto-clean old sessions on startup
     this.harness.sessionManager.cleanup({ maxCount: 20 });
-    this.#aggregator = new MessageAggregator(this.interface, {
-      verbosity: this.config.get('tool_verbosity')
-    });
 
     // Render last 5 turns if we resumed a session
     if (this.session?.messages && this.session.messages.length) {
       const cutoff = recentTurnsCutoff(this.session.messages, 5);
-      // A single user turn spans several stored assistant messages (one per
-      // model iteration), each carrying its own tool_calls. Live, the
-      // aggregator folds consecutive calls into one self-updating line; replay
-      // has to do the same, or read+read+edit shows up as three "read 1 file"
-      // lines. A stretch of tool calls ends — and a new summary line starts —
-      // whenever the model says something visible to the user, so
-      // "read, read, edit, <message>, edit" replays as three lines.
-      let turnCalls = [];
-      let turnSummaryMsg = null;
-      // Add or update the current stretch's line from the accumulated calls.
-      // StructuredMessage only re-renders via its subject setter, so writing
-      // .content directly updates nothing visible.
-      const renderTurnSummary = () => {
-        if (!turnCalls.length) return;
-        const calls = turnCalls.map(({ name }) => {
-          const tool = this.harness.toolbox.get(name);
-          return { name, nounSingular: tool?.nounSingular, nounPlural: tool?.nounPlural };
-        });
-        const text = summarizeToolCalls(calls);
-        if (!text) return;
-        const colored = ANSI.fg(text, 248);
-        if (!turnSummaryMsg) {
-          turnSummaryMsg = this.interface.addMessage({ role: 'tool', content: colored });
-        } else {
-          turnSummaryMsg.subject = colored;
-        }
+      // Replay runs the same grouping engine the live TUI uses. A user turn
+      // spans several stored assistant messages plus their tool results, and
+      // grouping.js knows how to fold that stretch into one display item —
+      // the old code hand-rolled this by watching only assistant tool_calls
+      // and *skipped every role:'tool' message*, so a turn whose calls were
+      // stored as result blocks alone replayed as nothing at all.
+      //
+      // Per spec (tool_call_refactor.md:40-41) the harness may override the
+      // user's mode; for resume we coalesce, since the user is catching up
+      // rather than watching work happen live. The scroller is where full
+      // tool calls get shown regardless of mode.
+      const replayMode = 'coalesce';
+      // Tool nouns are never persisted, so re-supply them from the live Tool
+      // instances — the same thing the live path gets for free.
+      const withNouns = (call) => {
+        const tool = this.harness.toolbox.get(call.name);
+        return { ...call, nounSingular: tool?.nounSingular, nounPlural: tool?.nounPlural };
       };
-      // Close the current stretch: the line is final, and subsequent calls
-      // accumulate into a fresh one.
-      const endToolStretch = () => { turnCalls = []; turnSummaryMsg = null; };
+
+      // Flush the stretch accumulated so far into display items.
+      let stretch = [];
+      const flush = () => {
+        if (!stretch.length) return;
+        const { items } = groupToolCalls(stretch.map(withNouns), { mode: replayMode });
+        for (const item of items) this.#appendToolItem(item);
+        stretch = [];
+      };
+
       for (const msg of this.session.messages.slice(cutoff)) {
-        // Only show user and model messages in the chat history —
-        // tool messages are ephemeral UI elements that get regenerated,
-        // and hidden/reminder messages are never shown in a live session,
-        // so they must not appear on resume either.
-        // Always show one summary line per assistant turn's tool calls
-        // ("searched 2 patterns, read 1 file") — replays regardless of
-        // verbosity, so the model's references to its work make sense.
-        if (msg.role !== 'user' && msg.role !== 'model' && msg.role !== 'assistant') continue;
         if (isHiddenFromUser(msg)) continue;
-        // A user message — or the model's own visible text — ends the
-        // current stretch of tool calls.
-        if (msg.role === 'user') endToolStretch();
-        // Map 'assistant' (API role) to 'model' (UI role)
-        const role = msg.role === 'assistant' ? 'model' : msg.role;
-        if (role === 'model') {
-          // Text first, then calls: an iteration usually carries both, and the
-          // visible text is what ends the previous stretch. Handling calls
-          // first used to skip this entirely, collapsing the whole turn into
-          // one line.
+        if (msg.role === 'user') {
+          flush();
+          // role 'user', not 'model': the interface styles a user turn
+          // differently (prompt glyph, color). Mapping it to 'model' made
+          // resumed input render as model output. Same prompt styling as
+          // the live path, so replay matches what was originally shown.
+          const mode = this.input_modes.find(m => m.name === 'normal');
+          this.interface.addMessage({ role: 'user', content: (mode?.prompt || Interface.CLI_PROMPT) + msg.content });
+          continue;
+        }
+        if (msg.role === 'assistant' || msg.role === 'model') {
+          // Visible text ends the current stretch (it's the boundary the
+          // model draws between its work and its narration).
           const trimmed = (msg.content || '').trim();
           if (trimmed) {
+            flush();
             this.interface.addMessage({ role: 'model', content: this.md.toAnsi(trimmed) });
-            endToolStretch();
           }
           if (msg.tool_calls?.length) {
             for (const tc of msg.tool_calls) {
               const name = tc.function?.name;
-              if (name) turnCalls.push({ name });
+              if (name) stretch.push({ name, callId: tc.id, state: 'done' });
             }
-            // Update the stretch's line in place as calls accumulate, so
-            // replay grows ("read 1 file" -> "read 2 files, edited 1 file")
-            // exactly like the live aggregator does.
-            renderTurnSummary();
           }
           continue;
         }
-        this.interface.addMessage({ role, content: Interface.CLI_PROMPT + msg.content });
+        if (msg.role === 'tool') {
+          // Stored results carry their name/call id inside the content, not
+          // on the envelope; grouping.js unwraps that.
+          stretch.push({ ...msg, role: 'tool' });
+          continue;
+        }
+        this.interface.addMessage({ role: msg.role, content: msg.content });
       }
-      // Trailing calls after the last visible message still need their line.
-      endToolStretch();
+      // Trailing calls after the last visible message still need their items.
+      flush();
       this.interface.draw();
     }
 
@@ -697,7 +771,7 @@ class Program {
           let shellMode = this.input_modes.find(m => m.name === inst.mode);
           let shellPrompt = input;
           inst.clear();
-          this.#aggregator.reset();
+          this.#resetToolGroups();
           this.interface.draw();
           let sm = this.interface.addMessage({ role: 'shell', subject: shellPrompt, state: 'spin', fg: shellMode?.fg });
           spawnStream(input, {
@@ -716,7 +790,7 @@ class Program {
             let cmd = parts[0];
             let argstr = parts.slice(1).join(' ');
             inst.clear();
-            this.#aggregator.reset();
+            this.#resetToolGroups();
             await this.harness.command(cmd, argstr);
           } else {
             Events.emit('user:message', { message: input });
@@ -769,7 +843,7 @@ class Program {
         role: 'model',
         content: this.md.toAnsi(event.content.trim())
       });
-      this.#aggregator.reset();
+      this.#resetToolGroups();
       this.interface.draw();
     });
     Events.on('skill:start', ({ skillName }) => {
@@ -803,7 +877,7 @@ class Program {
         this.#modelTurnSpinner = null;
       }
       this.#pendingMessages = [];
-      this.#aggregator.reset();
+      this.#resetToolGroups();
       this.interface.draw();
     });
     Events.on('status:spinner', (data) => {
@@ -822,20 +896,21 @@ class Program {
     });
 
     Events.on('tool:message', (event) => {
-      if (event.callId) {
-        this.#aggregator.message(event);
-      } else {
-        this.interface.addMessage({
-          role: 'tool',
-          content: event.content
-        });
+      if (!event.callId) {
+        // Not a tool-call event (no call id): plain display message.
+        this.interface.addMessage({ role: 'tool', content: event.content });
+        return;
       }
+      this.#liveToolEvents.push(event);
+      this.#renderToolGroups();
     });
 
     Events.on('config:changed', ({ key, value }) => {
-      if (key !== 'tool_verbosity') return;
-      this.#aggregator.verbosity = value;
-      this.#aggregator.reset();
+      if (key !== 'toolOutput') return;
+      // Mode changes can reshape groups (e.g. adaptive -> barrier), so
+      // re-render the live stretch from scratch under the new config.
+      this.#resetToolGroups();
+      this.#renderToolGroups();
       this.interface.draw();
     });
 

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { groupToolCalls, summarizeToolCalls } = require('../src/lib/grouping.js');
+const { groupToolCalls, summarizeToolCalls, storedToolBlocks } = require('../src/lib/grouping.js');
 const ANSI = require('../src/lib/ansi.js');
 
 const NOUNS = {
@@ -154,9 +154,10 @@ test('barrier: adjacent calls to same tool display separately', () => {
 // --- stored messages (replay/scroller path) ---
 
 test('stored assistant tool_calls accumulate into groups', () => {
-  // Stored tool messages carry only role/content/tokenCount in practice, so
-  // nouns must be supplied by the caller (as the live path gets them from the
-  // Tool instance) or the count line falls back to the generic plural.
+  // This exercises the *live* event shape (envelope carries tool_name /
+  // tool_call_id), which is not what a resumed session replays — see
+  // 'real stored shape' below. Nouns must be supplied by the caller either
+  // way: they are never persisted.
   const { items } = groupToolCalls([
     { role: 'assistant', content: '', tool_calls: [
       { id: 'c1', function: { name: 'Read' } },
@@ -171,6 +172,126 @@ test('stored assistant tool_calls accumulate into groups', () => {
   assert.equal(items.length, 1);
   assert.equal(items[0].subject, 'Read 2 files');
   assert.match(strip(items[0].body), /└ /);
+});
+
+// The real on-disk shape. agent.js persists a batch as ONE tool message whose
+// content is a JSON-stringified array of { content, tool_call_id, tool_name }
+// blocks; the envelope has no tool_name/tool_call_id, and the assistant
+// message that carried the calls is never stored. Reading the envelope (as the
+// first implementation did) yielded a nameless, unpairable call per result —
+// which is why resumed turns showed no tool calls.
+function storedMsg(blocks) {
+  return { role: 'tool', content: JSON.stringify(blocks), tokenCount: 42 };
+}
+
+test('real stored shape: unwraps content blocks into named calls', () => {
+  const { items } = groupToolCalls([
+    { role: 'user', content: 'do the thing' },
+    storedMsg([
+      { content: 'a.js contents', tool_call_id: 'c1', tool_name: 'Read' },
+      { content: 'b.js contents', tool_call_id: 'c2', tool_name: 'Read' },
+      { content: 'ran ls', tool_call_id: 'c3', tool_name: 'Bash' },
+    ]),
+    { role: 'assistant', content: 'Done.' },
+  ], { mode: 'summary' });
+  assert.equal(items.length, 2);
+  // Nouns are never persisted, so they come from grouping's built-in table for
+  // known tools; an unknown tool would fall back to "<Tool> operation(s)".
+  assert.equal(items[0].text, 'Read 2 files');
+  assert.equal(items[1].text, 'Ran 1 command');
+});
+
+test('real stored shape: caller-supplied nouns improve the replayed line', () => {
+  const { items } = groupToolCalls([
+    { role: 'user', content: 'do the thing' },
+    storedMsg([
+      { content: 'a.js contents', tool_call_id: 'c1', tool_name: 'Read' },
+      { content: 'b.js contents', tool_call_id: 'c2', tool_name: 'Read' },
+    ]),
+  ], { mode: 'summary', nouns: { Read: ['file', 'files'] } });
+  assert.equal(items[0].text, 'Read 2 files');
+});
+
+test('nouns: a lowercase-keyed nouns table still resolves', () => {
+  // The caller's table is conventionally keyed by tool id ('search'), not the
+  // capitalized class name ('Search'). A miss silently degraded the line to
+  // the tool's built-in nouns instead of the caller's refinement.
+  const { items } = groupToolCalls([
+    { role: 'user', content: 'go' },
+    storedMsg([
+      { content: 'x', tool_call_id: 's1', tool_name: 'Search' },
+      { content: 'x', tool_call_id: 's2', tool_name: 'Search' },
+      { content: 'x', tool_call_id: 's3', tool_name: 'Search' },
+    ]),
+  ], { mode: 'coalesce', nouns: { search: ['pattern', 'patterns'] } });
+  // formatCounts capitalizes the first letter of the line.
+  assert.equal(items[0].text, 'Searched 3 patterns');
+});
+
+test('nouns: builtin table is used when the caller supplies nothing', () => {
+  const { items } = groupToolCalls([
+    { role: 'user', content: 'go' },
+    storedMsg([
+      { content: 'x', tool_call_id: 's1', tool_name: 'Search' },
+      { content: 'x', tool_call_id: 'g1', tool_name: 'Glob' },
+    ]),
+  ], { mode: 'coalesce' });
+  assert.equal(items[0].text, 'Searched 1 pattern, listed 1 path');
+});
+
+test('real stored shape: replays the whole turn the user reported missing', () => {
+  // Mirrors session 103cabaaeca26e17 turn 268+: an assistant turn whose only
+  // persisted evidence is the tool result message.
+  const { items } = groupToolCalls([
+    { role: 'user', content: 'Next tweak, we should not set per-tool defaults' },
+    { role: 'assistant', content: '' },
+    storedMsg([
+      { content: 'x', tool_call_id: 't1', tool_name: 'Bash' },
+      { content: 'x', tool_call_id: 't2', tool_name: 'Search' },
+      { content: 'x', tool_call_id: 't3', tool_name: 'Read' },
+      { content: 'x', tool_call_id: 't4', tool_name: 'Bash' },
+      { content: 'x', tool_call_id: 't5', tool_name: 'Todo' },
+    ]),
+  ], { mode: 'coalesce' });
+  assert.equal(items.length, 1, 'one coalesce line for the stretch');
+  const text = strip(items[0].text);
+  assert.match(text, /Ran 2 commands/);
+  assert.match(text, /searched 1/);
+  assert.match(text, /read 1 file/);
+  assert.match(text, /updated 1 todo/);
+  // Every call in the turn is accounted for, which is the user-visible bug:
+  // none of them rendered at all before the content blocks were unwrapped.
+  assert.equal(text.match(/\d+/g).reduce((a, n) => a + Number(n), 0), 5);
+});
+
+test('real stored shape: text-free assistant message does not break the stretch', () => {
+  const { items } = groupToolCalls([
+    live('Read', 'c1', 'done', 'a.js'),
+    { role: 'assistant', content: '' },
+    live('Read', 'c2', 'done', 'b.js'),
+  ], { mode: 'summary' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].text, 'Read 2 files');
+});
+
+test('real stored shape: narration still breaks the stretch', () => {
+  const { items } = groupToolCalls([
+    live('Read', 'c1', 'done', 'a.js'),
+    { role: 'assistant', content: 'Let me look closer.' },
+    live('Read', 'c2', 'done', 'b.js'),
+  ], { mode: 'summary' });
+  assert.equal(items.length, 2);
+});
+
+test('storedToolBlocks: only unwraps the stored batch shape', () => {
+  assert.deepEqual(storedToolBlocks('[{"tool_name":"Read"}]'), [{ tool_name: 'Read' }]);
+  assert.deepEqual(storedToolBlocks('plain text'), [], 'plain string is not a batch');
+  assert.deepEqual(storedToolBlocks('{"tool_name":"Read"}'), [], 'an object is not a batch');
+  assert.deepEqual(storedToolBlocks('[not json'), [], 'malformed JSON is not a batch');
+  assert.deepEqual(storedToolBlocks(null), []);
+  // An array of scalars isn't a batch of result blocks: reject it so the
+  // caller falls back to treating the whole message as one result.
+  assert.deepEqual(storedToolBlocks('["a","b"]'), [], 'scalar entries are not result blocks');
 });
 
 test('break item closes open groups', () => {

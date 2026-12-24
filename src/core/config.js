@@ -37,19 +37,40 @@ class Config {
     cur[last] = v;
   }
 
-  // Shallow merge, used when layering user config over the bundled defaults.
+  // Merge, used when layering user config over the bundled defaults. Plain
+  // objects merge recursively so a user setting one toolOutput.tools entry
+  // keeps the others; everything else replaces.
   merge(other) {
     if (!other || typeof other !== 'object') return this;
     for (const [k, v] of Object.entries(other)) {
-      if (v && typeof v === 'object' && !Array.isArray(v)
-          && this.#config[k] && typeof this.#config[k] === 'object'
-          && !Array.isArray(this.#config[k])) {
-        this.#config[k] = { ...this.#config[k], ...v };
-      } else {
-        this.#config[k] = v;
-      }
+      this.#config[k] = Config.#mergeValue(this.#config[k], v);
     }
     return this;
+  }
+
+  static #mergeValue(base, v) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+    if (!base || typeof base !== 'object' || Array.isArray(base)) return v;
+    const out = { ...base };
+    for (const [k, val] of Object.entries(v)) out[k] = Config.#mergeValue(out[k], val);
+    return out;
+  }
+
+  // Mode for one tool call: the per-tool setting, else the global default,
+  // else the caller's fallback. Keys are matched case-insensitively against
+  // the tool's registered name ("Search", "Read", ...) so the config file
+  // doesn't care how they were typed.
+  toolOutputMode(toolName, fallback = 'adaptive') {
+    const tools = this.get('toolOutput.tools');
+    if (tools && typeof tools === 'object') {
+      const want = String(toolName).toLowerCase();
+      for (const [name, cfg] of Object.entries(tools)) {
+        if (String(name).toLowerCase() !== want) continue;
+        if (cfg && typeof cfg === 'object' && typeof cfg.mode === 'string') return cfg.mode;
+      }
+    }
+    const dflt = this.get('toolOutput.default.mode');
+    return typeof dflt === 'string' ? dflt : fallback;
   }
 }
 

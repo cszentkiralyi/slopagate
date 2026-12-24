@@ -27,6 +27,21 @@ const MODES = ['coalesce', 'summary', 'adaptive', 'list', 'barrier'];
 
 // Verb phrases for count-style modes, per tool group name.
 // Unknown tools fall back to generic phrasing ("2 operations").
+// Noun pairs for the built-in tools, matching what the Tool classes declare
+// (src/tools/*.js nounSingular/nounPlural). Nouns are never persisted, so
+// this is what lets a replayed call read "Ran 2 commands" instead of falling
+// all the way through to the generic "<tool> operation(s)" fallback.
+const TOOL_NOUNS = {
+  Bash: ['command', 'commands'],
+  Read: ['file', 'files'],
+  Edit: ['file', 'files'],
+  Search: ['pattern', 'patterns'],
+  Glob: ['path', 'paths'],
+  Todo: ['todo', 'todos'],
+  Memory: ['memory', 'memories'],
+  ActivateSkill: ['skill', 'skills'],
+};
+
 const MINIMAL_VERBS = {
   Search: 'searched',
   Read: 'read',
@@ -49,8 +64,9 @@ function toolNouns(name, e = {}) {
   const label = String(name || 'unknown');
   const generic = `${label} operation`;
   const singular = e.nounSingular || generic;
-  // Only the generic singular needs a derived plural; a supplied singular
-  // normally arrives with its own plural.
+  // Only the generic singular needs a derived plural. A supplied singular
+  // without its own plural gets 's' — callers that know better should pass
+  // nounPlural too, since naive pluralization is wrong for 'box'/'bus'.
   const plural = e.nounPlural
     || (singular === generic ? `${label} operations` : `${singular}s`);
   return { singular, plural };
@@ -242,6 +258,15 @@ function groupToolCalls(events, opts = {}) {
   }
   const forceMode = MODES.includes(opts.forceMode) ? opts.forceMode : null;
 
+  // Caller-supplied noun pairs, keyed by tool name (case-insensitive). Nouns
+  // are never persisted, so a replayed stretch has none; the caller re-supplies
+  // them from the live Tool instances.
+  const nounTable = new Map();
+  for (const [name, pair] of Object.entries(opts.nouns || {})) {
+    if (Array.isArray(pair)) nounTable.set(String(name).toLowerCase(), pair);
+  }
+  const lookupNouns = (name) => nounTable.get(String(name || '').toLowerCase());
+
   // key -> group for currently open groups
   const open = new Map();
   // keys rendered earlier but no longer open (barrier splits); re-shown
@@ -321,8 +346,24 @@ function groupToolCalls(events, opts = {}) {
   };
 
   const feed = (entry) => {
-    const name = entry.name;
+    let name = entry.name;
     if (!name) return;
+    // Fill in nouns the event didn't carry: caller's table first, then the
+    // built-in table for tools this harness knows. Without this a replayed
+    // stretch of known tools read "Ran 1 bash".
+    if (entry.nounSingular === undefined || entry.nounPlural === undefined) {
+      // Tables may be keyed by class name ('Search') or by tool id ('search'),
+      // so check both spellings; a miss silently degraded the line to
+      // "searched 3 searches".
+      const lower = String(name).toLowerCase();
+      const fromCaller = lookupNouns(name) || lookupNouns(lower);
+      const fromBuiltIn = TOOL_NOUNS[name] || TOOL_NOUNS[lower];
+      const singular = entry.nounSingular ?? fromCaller?.[0] ?? fromBuiltIn?.[0];
+      const plural = entry.nounPlural ?? fromCaller?.[1] ?? fromBuiltIn?.[1];
+      if (singular !== undefined || plural !== undefined) {
+        entry = { ...entry, nounSingular: singular, nounPlural: plural };
+      }
+    }
     const mode = modeFor(name);
     let target;
     if (mode === 'barrier') {
@@ -411,10 +452,19 @@ function groupToolCalls(events, opts = {}) {
     // Explicit break (live: user message, turn end, command, barrier reset)
     if (raw.kind === 'break') { closeAll(); continue; }
 
+    // Transcript narration. A stored assistant message with no text is just
+    // the model deciding to call tools — that must not break the stretch, or
+    // no stretch ever forms on replay. Text is a boundary (see below); an
+    // explicit `kind: 'assistant'` event always is.
+    if (raw.kind === 'assistant') closeAll();
+    else if (raw.role === 'assistant' || raw.role === 'model') {
+      if ((raw.content || '').trim()) closeAll();
+    }
+
     // Stored session messages
     if (raw.role === 'user') { closeAll(); continue; }
     if (raw.role === 'assistant' || raw.role === 'model') {
-      if ((raw.content || '').trim()) closeAll();
+      // Boundary already handled above.
       if (raw.tool_calls?.length) {
         for (const tc of raw.tool_calls) {
           feed({ name: tc.function?.name, callId: tc.id ?? tc.callId, state: 'pending' });
@@ -423,17 +473,39 @@ function groupToolCalls(events, opts = {}) {
       continue;
     }
     if (raw.role === 'tool') {
-      // Stored tool result: match by call_id to the pending call, or feed
-      // as a fresh call if we can't match (e.g. name-only replay).
-      feed({
-        name: raw.tool_name || raw.name || null,
-        callId: raw.tool_call_id ?? raw.callId,
-        state: raw.state || 'done',
-        summary: raw.summary,
-        body: raw.content ?? raw.body,
-        nounSingular: raw.nounSingular,
-        nounPlural: raw.nounPlural
-      });
+      // A stored tool result carries its name and call id *inside* the
+      // content, not on the envelope: agent.js persists
+      // `JSON.stringify(toolResults)`, an array of
+      // { content, tool_call_id, tool_name } blocks. Earlier versions read
+      // raw.tool_name / raw.tool_call_id, which are always undefined on a
+      // stored message, so every result replayed as a nameless call with no
+      // way to pair it to its pending call. Unwrap the blocks first.
+      const blocks = storedToolBlocks(raw.content);
+      if (blocks.length === 0) {
+        // Not a stored block (a hand-built or live message): keep the old
+        // single-message behavior so nothing that worked regresses.
+        feed({
+          name: raw.tool_name || raw.name || null,
+          callId: raw.tool_call_id ?? raw.callId,
+          state: raw.state || 'done',
+          summary: raw.summary,
+          body: raw.content ?? raw.body,
+          nounSingular: raw.nounSingular,
+          nounPlural: raw.nounPlural
+        });
+      } else {
+        for (const block of blocks) {
+          feed({
+            name: block.tool_name || raw.tool_name || null,
+            callId: block.tool_call_id ?? raw.tool_call_id,
+            state: raw.state || 'done',
+            summary: raw.summary,
+            body: block.content,
+            nounSingular: raw.nounSingular,
+            nounPlural: raw.nounPlural
+          });
+        }
+      }
       continue;
     }
 
@@ -482,7 +554,29 @@ function groupToolCalls(events, opts = {}) {
   return { items, removed };
 }
 
+/**
+ * Unwrap a stored tool message's content into result blocks.
+ *
+ * agent.js persists one message per batch as
+ * `{ role: 'tool', content: JSON.stringify([{ content, tool_call_id, tool_name }]) }`,
+ * so the identifying fields live on the inner blocks rather than the
+ * envelope. Returns [] for content that isn't that shape (live messages,
+ * display-only messages, plain strings) so callers can fall back.
+ */
+function storedToolBlocks(content) {
+  if (typeof content !== 'string' || !content.trim().startsWith('[')) return [];
+  let parsed;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(b => b && typeof b === 'object');
+}
+
 module.exports = {
+  storedToolBlocks,
   MODES,
   MINIMAL_VERBS,
   MAX_DISPLAY_LINES,
