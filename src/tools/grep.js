@@ -48,9 +48,10 @@ class GrepTool extends Tool {
     const promise = new Promise(r => { resolve = r; });
 
     const grepCmd = `grep -nr ${JSON.stringify(pattern)} ${path}`;
+    const maxOutputBytes = tool.config?.get('max_output_bytes');
 
     spawnStream(grepCmd, {
-      maxOutputBytes: tool.config?.get('max_output_bytes'),
+      maxOutputBytes,
       throttleMs: 33,
       onStdout: (chunk) => {
         tool.message({ state: 'spin', summary, body: chunk.toString() });
