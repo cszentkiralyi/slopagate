@@ -327,6 +327,7 @@ class Agent {
     
     let content = null;
     let toolCalls = [];
+    let droppedCalls = 0;
     
     if (message && message.content) {
       content = message.content;
@@ -342,6 +343,36 @@ class Agent {
             arguments: tc.function.arguments
           }
         }));
+      // Drop any call whose arguments aren't a valid JSON object rather than
+      // executing it with empty args. If ALL calls are unusable, convert the
+      // turn into a plain-text assistant message: a response carrying
+      // unexecutable tool_calls would never get its (required) tool results
+      // paired back, poisoning the transcript and making the session
+      // unrecoverable. The loop breaks on empty toolCalls, ending the turn.
+      const valid = [];
+      for (const tc of toolCalls) {
+        const args = tc.function.arguments;
+        let ok = false;
+        if (typeof args === 'string') {
+          try {
+            const parsed = JSON.parse(args);
+            ok = !!parsed && typeof parsed === 'object' && !Array.isArray(parsed);
+          } catch { ok = false; }
+        } else {
+          ok = !!args && typeof args === 'object' && !Array.isArray(args);
+        }
+        if (ok) valid.push(tc);
+        else droppedCalls += 1;
+      }
+      if (valid.length === 0 && toolCalls.length > 0) {
+        const names = toolCalls.map(tc => tc.function.name).join(', ');
+        content = (content ? content + '\n\n' : '')
+          + `(Dropped ${toolCalls.length} malformed tool call${toolCalls.length > 1 ? 's' : ''}: ${names} — unparseable arguments.)`;
+        toolCalls = [];
+      } else if (droppedCalls > 0) {
+        Logger.log(`Agent.handleResponse: dropped ${droppedCalls} tool call(s) with unparseable arguments`);
+        toolCalls = valid;
+      }
     }
     
     return { content, toolCalls };

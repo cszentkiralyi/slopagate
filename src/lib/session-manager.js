@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { Logger } = require('../util.js');
 
 class SessionManager {
   static HISTORY_INDEX = path.join(process.env.HOME, '.slopagate', 'history.jsonl');
@@ -394,7 +395,50 @@ class SessionManager {
     }
 
     // Tolerate corrupt lines rather than throwing mid-resume
-    return SessionManager.readJsonl(filePath);
+    const messages = SessionManager.readJsonl(filePath);
+    return SessionManager.sanitizeOrphans(messages);
+  }
+
+  /**
+   * Drop tool-result blocks whose tool_call_id has no matching assistant
+   * tool_call earlier in the history (e.g. a turn that died mid-flight and
+   * persisted a result without its call). Unpaired tool results are rejected
+   * by the API, which would make an otherwise-resumable session unrecoverable.
+   * @param {{role: string, content: unknown}[]} messages
+   * @returns {{role: string, content: unknown}[]}
+   */
+  static sanitizeOrphans(messages) {
+    const callIds = new Set();
+    const clean = [];
+    for (const msg of messages) {
+      if (msg.role === 'assistant' && Array.isArray(msg.tool_calls)) {
+        for (const tc of msg.tool_calls) {
+          if (tc && tc.id) callIds.add(tc.id);
+        }
+        clean.push(msg);
+        continue;
+      }
+      if (msg.role === 'tool') {
+        let blocks = msg.content;
+        if (typeof blocks === 'string') {
+          try { blocks = JSON.parse(blocks); } catch { blocks = null; }
+        }
+        if (!Array.isArray(blocks)) {
+          clean.push(msg); // unparseable: leave as-is
+        } else {
+          const kept = blocks.filter(b => !b || !b.tool_call_id || callIds.has(b.tool_call_id));
+          if (kept.length < blocks.length) {
+            Logger.log(`SessionManager.sanitizeOrphans: dropped ${blocks.length - kept.length} orphaned tool result(s)`);
+            if (kept.length === 0) continue; // whole message is orphaned
+            msg = { ...msg, content: JSON.stringify(kept) };
+          }
+          clean.push(msg);
+        }
+        continue;
+      }
+      clean.push(msg);
+    }
+    return clean;
   }
 
   /**
