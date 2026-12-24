@@ -26,7 +26,22 @@ test('summarizeToolCalls: counts per tool with plurals', () => {
 });
 
 test('summarizeToolCalls: unknown tools get no invented verb', () => {
-  assert.equal(summarizeToolCalls([{ name: 'WeirdTool' }, { name: 'WeirdTool' }]), '2 operations');
+  // No invented verb, but the tool name still names the thing counted.
+  assert.equal(summarizeToolCalls([{ name: 'WeirdTool' }, { name: 'WeirdTool' }]),
+    '2 WeirdTool operations');
+});
+
+// A session log may name tools this harness doesn't have (or a saved message
+// may carry no noun metadata). Those must still read sensibly.
+test('missing noun metadata falls back to generic operation phrasing', () => {
+  assert.equal(summarizeToolCalls([{ name: 'Grep' }]), '1 Grep operation');
+  assert.equal(summarizeToolCalls([{ name: 'Grep' }, { name: 'Grep' }]), '2 Grep operations');
+  assert.equal(summarizeToolCalls([{ name: 'WeirdTool' }]), '1 WeirdTool operation');
+  const { items } = groupToolCalls(
+    [{ name: 'Grep', callId: 'c1', state: 'done', summary: 'x' }],
+    { mode: 'list' }
+  );
+  assert.equal(items[0].subject, 'Grep 1 Grep operation');
 });
 
 // --- adaptive (default) ---
@@ -108,7 +123,7 @@ test('summary: per-tool counts stay separate', () => {
 test('list: even a standalone call shows count + one-item list', () => {
   const { items } = groupToolCalls([live('Read', 'c1', 'done', 'a.js')], { mode: 'list' });
   assert.equal(items.length, 1);
-  assert.equal(items[0].subject, 'Read 1 files');
+  assert.equal(items[0].subject, 'Read 1 file');
   assert.match(strip(items[0].body), /└ a\.js/);
 });
 

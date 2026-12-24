@@ -42,13 +42,33 @@ function pluralize(n, singular, plural) {
   return `${n} ${n === 1 ? singular : plural}`;
 }
 
+// Noun pair for a tool, as { singular, plural }. Tools with their own noun
+// metadata use it; anything else falls back to a generic "<tool> operation(s)",
+// so a log naming a tool this harness doesn't have still reads sensibly.
+function toolNouns(name, e = {}) {
+  const label = String(name || 'unknown');
+  const generic = `${label} operation`;
+  const singular = e.nounSingular || generic;
+  // Only the generic singular needs a derived plural; a supplied singular
+  // normally arrives with its own plural.
+  const plural = e.nounPlural
+    || (singular === generic ? `${label} operations` : `${singular}s`);
+  return { singular, plural };
+}
+
+// Counted noun phrase, e.g. "2 files" / "1 command" / "1 grep operation".
+function nounPhrase(name, e = {}) {
+  const { singular, plural } = toolNouns(name, e);
+  return pluralize(e.count ?? 0, singular, plural);
+}
+
+
+
 // "searched 2 patterns, read 1 file" from a Map of name -> count entry.
-// Each entry: { count, nounSingular?, nounPlural? }. Tools without their own
-// noun metadata fall back to the generic "operations" plural; unknown tools
-// get no invented verb.
+// Unknown tools get no invented verb, just the counted noun phrase.
 function formatCounts(counts) {
   const line = [...counts.entries()].map(([name, e]) => {
-    const noun = pluralize(e.count, e.nounSingular || name.toLowerCase(), e.nounPlural || 'operations');
+    const noun = nounPhrase(name, e);
     if (!(name in MINIMAL_VERBS)) return noun; // unknown tool: no invented verb
     return `${MINIMAL_VERBS[name]} ${noun}`;
   }).join(', ');
@@ -67,8 +87,10 @@ function summarizeToolCalls(calls) {
       count: 0,
       name,
       known: name in MINIMAL_VERBS,
-      nounSingular: call.nounSingular || name.toLowerCase(),
-      nounPlural: call.nounPlural || 'operations'
+      // Leave noun fields undefined when the call didn't supply them; the
+      // generic "<tool> operation(s)" fallback in toolNouns handles it.
+      nounSingular: call.nounSingular,
+      nounPlural: call.nounPlural
     };
     entry.count += 1;
     counts.set(name, entry);
@@ -143,7 +165,12 @@ function listDisplay(group) {
   }
   const bodyText = bodyLines.join('\n');
   return {
-    subject: `${group.name} ${calls.length} ${group.nounPlural || 'operations'}`,
+    // "<Tool> <count> <noun>", e.g. "Read 2 files" / "Grep 1 grep operation".
+    subject: (() => {
+      const { singular, plural } = toolNouns(group.name, group);
+      const n = calls.length;
+      return `${group.name} ${n} ${n === 1 ? singular : plural}`;
+    })(),
     body: bodyText ? ANSI.fg(bodyText, 248) : bodyText,
     state: groupState(calls)
   };
@@ -461,6 +488,8 @@ module.exports = {
   MAX_DISPLAY_LINES,
   MAX_LINE_LEN,
   pluralize,
+  toolNouns,
+  nounPhrase,
   formatCounts,
   summarizeToolCalls,
   countLines,
