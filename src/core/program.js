@@ -236,28 +236,20 @@ class Program {
     } else {
       this.session = session || null;
     }
-    // Defaults
+    // Defaults: bundled config.defaults.json documents every setting and its
+    // default. It's a real config.json shape, so it doubles as the template
+    // users can copy. Read from disk normally, or from a SEA asset when bundled.
+    let defaults;
+    try {
+      defaults = JSON.parse(fsSync.readFileSync(path.join(__dirname, '..', 'config.defaults.json'), 'utf8'));
+    } catch {
+      defaults = {};
+    }
     const configData = {
+      ...defaults,
+      // Derived at runtime, not user-settable.
       root_dir: process.env.PWD,
       slop_dir: `${process.env.PWD}/.slop`,
-
-      port: 11434,
-      host: 'http://127.0.0.1',
-      endpoint:'/api/chat',
-
-      context_window: 65536,
-      num_predict: 16384,
-
-      think: false,
-      yolo_mode: false,
-      stream: false,
-      memory: true,
-
-      todo_create_threshold: 3,
-
-      max_output_bytes: 1 * 1024 * 1024, // tool shell-output cap; interpolated into SYSTEM.md
-
-      skill_description_tokens: 128, // per-skill description cap when injected into SYSTEM.md
     };
     // User
     const configPath = path.join(os.homedir(), '.slopagate', 'config.json');
@@ -267,8 +259,15 @@ class Program {
     } catch {
       userConfig = {};
     }
+    // Deep-ish merge so a user setting one toolOutput entry doesn't wipe the
+    // other tools' defaults.
     Object.entries(userConfig).forEach(([k, v]) => {
-      configData[k] = v;
+      if (v && typeof v === 'object' && !Array.isArray(v)
+        && configData[k] && typeof configData[k] === 'object') {
+        configData[k] = { ...configData[k], ...v };
+      } else {
+        configData[k] = v;
+      }
     });
     // Env
     if (process.env.SLOP_PROJECT_DIR) configData.slop_dir = process.env.SLOP_PROJECT_DIR;

@@ -1,0 +1,49 @@
+{
+  "port": 11434,
+  "host": "http://127.0.0.1",
+  "endpoint": "/api/chat",
+  "provider": "ollama",
+  "keep_alive": "5m",
+  "stream": false,
+  "context_window": 65536,
+  "num_predict": 16384,
+  "reasoning_budget": 262144,
+  "think": false,
+  "yolo_mode": false,
+  "memory": true,
+  "todo_create_threshold": 3,
+  "todo_edit_threshold": 4,
+  "todo_confirm_threshold": 5,
+  "max_output_bytes": 1048576,
+  "skill_description_tokens": 128,
+  "tool_verbosity": "aggregated",
+  "toolOutput": {
+    "default": {
+      "mode": "adaptive"
+    },
+    "Read": {
+      "mode": "adaptive"
+    },
+    "Bash": {
+      "mode": "adaptive"
+    },
+    "Edit": {
+      "mode": "adaptive"
+    },
+    "Write": {
+      "mode": "adaptive"
+    },
+    "Grep": {
+      "mode": "adaptive"
+    },
+    "Search": {
+      "mode": "adaptive"
+    },
+    "Glob": {
+      "mode": "adaptive"
+    },
+    "Todo": {
+      "mode": "summary"
+    }
+  }
+}
