@@ -135,7 +135,9 @@ function normState(state) {
 // in-progress, otherwise the most recent call's outcome.
 function groupState(calls) {
   const states = calls.map(c => normState(c.state));
-  if (states.some(s => s === 'spinning')) return 'spinning';
+  // Emit the display state name ('spin'), which is what StructuredMessage
+  // renders a spinner for.
+  if (states.some(s => s === 'spinning')) return 'spin';
   return states[states.length - 1] || null;
 }
 
@@ -291,7 +293,14 @@ function groupToolCalls(events, opts = {}) {
       name,
       nounSingular: call.nounSingular,
       nounPlural: call.nounPlural,
-      calls: [call],
+      // Members must carry a state; openGroup seeds groups from settled
+      // events live, and a missing state breaks settle()'s pending match
+      // (duplicate members, stuck spinner, details stranded in the body).
+      // Seed the group with a pending member: live tools never emit
+      // 'pending', so a settled first event needs something to settle onto
+      // (settle() prefers state === 'pending'). Replay paths feed real
+      // states and keep them.
+      calls: [{ ...call, state: call.state || 'pending' }],
       mode
     };
     open.set(key, group);
@@ -315,12 +324,17 @@ function groupToolCalls(events, opts = {}) {
   // Attach a settled result (state !== 'pending') to the matching pending
   // call — first by callId, else the most recent pending call in the group.
   // Live tools emit multiple events per call (spin updates, then done);
-  // those must update one member, not create new ones.
+  // those must update one member, not create new ones. When no pending
+  // member matches, the latest member with the same callId gets the update:
+  // live streams never emit 'pending', so a call's spin and done events
+  // share one callId but the member is no longer pending after the first.
   const settle = (group, entry) => {
     if (!entry.state || entry.state === 'pending') return;
     let target = null;
     if (entry.callId) {
-      target = group.calls.find(c => c.callId === entry.callId && c.state === 'pending') || null;
+      target = group.calls.find(c => c.callId === entry.callId && c.state === 'pending')
+        || group.calls.findLast(c => c.callId === entry.callId)
+        || null;
     }
     if (!target) {
       for (let i = group.calls.length - 1; i >= 0; i--) {
@@ -430,6 +444,13 @@ function groupToolCalls(events, opts = {}) {
           break;
         }
       }
+      // A settled event with no pending member means this callId has already
+      // contributed a member (live streams emit only settled events, so a
+      // call's 'done' follows its 'spin'): update that member in place.
+      // Pushing again double-counted the call ("Read 2 files" for one call).
+      const settled = entry.callId && target
+        && target.calls.findLast(c => c.callId === entry.callId);
+      if (settled) { settle(target, entry); return; }
       if (!target) target = openGroup(name, mode, entry);
       else target.calls.push(entry);
       return;

@@ -71,13 +71,31 @@ test('adaptive: multiple calls in a stretch group with count + list', () => {
   assert.match(strip(reads[0].body), /b\.js/);
 });
 
+test('live: settled events with no prior pending settle onto one member', () => {
+  // Live tools emit only settled events ('spin'/'done') — no 'pending' ever
+  // precedes them. Without a state on the group seed, settle() found no
+  // pending member, dropped updates, and stranded later call details in the
+  // body instead of promoting the group to a multi-call header.
+  const { items } = groupToolCalls([
+    live('Read', 'c1', 'spin', 'a.js'),
+    live('Read', 'c1', 'done', 'a.js', 'contents of a.js'),
+    live('Read', 'c2', 'spin', 'b.js'),
+    live('Read', 'c2', 'done', 'b.js', 'contents of b.js'),
+  ]);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].subject, 'Read 2 files');
+  assert.equal(items[0].state, 'done');
+  assert.match(strip(items[0].body), /├ .*a\.js/);
+  assert.match(strip(items[0].body), /└ .*b\.js/);
+});
+
 test('adaptive: spinning member makes group spin', () => {
   const { items } = groupToolCalls([
     live('Read', 'c1', 'done', 'a.js'),
     live('Read', 'c2', 'spin', 'b.js'),
   ]);
   assert.equal(items.length, 1);
-  assert.equal(items[0].state, 'spinning');
+  assert.equal(items[0].state, 'spin');
 });
 
 test('adaptive: visible model text breaks the stretch', () => {
