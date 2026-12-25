@@ -302,7 +302,7 @@ class Agent {
 
       // Sometimes the model embeds tool calls as XML in reasoning_content or content
       // instead of having the inference engine parse them into tool_calls. Extract and convert.
-      if (!message.tool_calls) {
+      if (message && !message.tool_calls) {
         for (const field of ['reasoning_content', 'content']) {
           if (message[field]) {
             const xmlCalls = this.#parseXmlToolCalls(message[field]);

@@ -11,18 +11,18 @@ test('returns as-is when no summary message exists', () => {
   assert.deepStrictEqual(result.messages, messages);
 });
 
-test('drops older messages and changes summary role to user', () => {
+test('drops older messages and keeps the marker-wrapped summary', () => {
   const messages = [
     { role: 'user', content: 'Old Q1' },
     { role: 'assistant', content: 'Old A1' },
-    { role: 'summary', content: 'Context summary here' },
+    { role: 'user', content: '<compaction-summary>\nContext summary here\n</compaction-summary>', hidden: true },
     { role: 'user', content: 'New Q2' },
     { role: 'assistant', content: 'New A2' },
   ];
   const result = chat_summary({ messages });
   assert.strictEqual(result.messages.length, 3);
   assert.strictEqual(result.messages[0].role, 'user');
-  assert.strictEqual(result.messages[0].content, 'Context summary here');
+  assert.strictEqual(result.messages[0].content, '<compaction-summary>\nContext summary here\n</compaction-summary>');
   assert.strictEqual(result.messages[1].role, 'user');
   assert.strictEqual(result.messages[1].content, 'New Q2');
   assert.strictEqual(result.messages[2].role, 'assistant');
@@ -31,16 +31,16 @@ test('drops older messages and changes summary role to user', () => {
 
 test('keeps only from most-recent summary', () => {
   const messages = [
-    { role: 'summary', content: 'Old summary' },
+    { role: 'user', content: '<compaction-summary>\nOld summary\n</compaction-summary>', hidden: true },
     { role: 'user', content: 'Between' },
     { role: 'assistant', content: 'Resp' },
-    { role: 'summary', content: 'New summary' },
+    { role: 'user', content: '<compaction-summary>\nNew summary\n</compaction-summary>', hidden: true },
     { role: 'user', content: 'After' },
   ];
   const result = chat_summary({ messages });
   assert.strictEqual(result.messages.length, 2);
   assert.strictEqual(result.messages[0].role, 'user');
-  assert.strictEqual(result.messages[0].content, 'New summary');
+  assert.strictEqual(result.messages[0].content, '<compaction-summary>\nNew summary\n</compaction-summary>');
   assert.strictEqual(result.messages[1].role, 'user');
   assert.strictEqual(result.messages[1].content, 'After');
 });

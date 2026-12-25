@@ -67,6 +67,9 @@ const Commands = [
     hint: 'Compact the context window',
     handler: async (harness) => {
       await harness.compact();
+      // The summary lands in the master context; persist immediately so it
+      // isn't lost if the process exits before the next turn's onTurnEnd.
+      harness.saveSession();
     }
   },
   

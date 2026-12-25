@@ -99,7 +99,8 @@ test('fractional max is a token budget against the context window', (t) => {
     { role: 'user', content: 'Hello' },
   ];
 
-  const result = tool_length({ messages, config: { max: 1 / 10 }, context_window: 1000 });
+  const result = tool_length({ messages, config: { max: 1 / 10 }, context_window: 1000,
+    estimate: (s) => Math.ceil(s.length / 3.5) });
 
   const trimmed = result.messages[0].content;
   assert.ok(trimmed.includes(TRIM_MSG));
@@ -114,7 +115,8 @@ test('fractional max scales with context_window', (t) => {
   const content = 'A'.repeat(5000);
   const messages = [ mkTool('fetchData', content) ];
 
-  const result = tool_length({ messages, config: { max: 1 / 10 }, context_window: 20000 });
+  const result = tool_length({ messages, config: { max: 1 / 10 }, context_window: 20000,
+    estimate: (s) => Math.ceil(s.length / 3.5) });
 
   assert.strictEqual(result.messages[0].content, content);
 });

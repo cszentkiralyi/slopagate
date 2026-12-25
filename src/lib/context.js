@@ -296,7 +296,7 @@ class Context {
       try {
         r = (arg.messages.length) ? await layer(arg) : null;
       } catch (ex) {
-        Logger.log(`compact: layer ${n_layer} threw error ${JSON.stringify(ex)}`);
+        Logger.log(`compact: layer ${n_layer} threw error ${ex?.stack || String(ex)}`);
         r = null;
       }
       if (r && r.messages && Context.hash(r.messages) !== beforeHash) {

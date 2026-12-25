@@ -643,12 +643,13 @@ class Harness {
     let summaryContent = summaryResponse.content;
     Logger.log(`Harness: compact summary = ${summaryContent}`);
 
-    // Add to session context with role "summary" — marks in history that it
-    // supersedes everything before it; chat_summary promotes it to a user
-    // message on every fork so only valid API roles reach the endpoint.
+    // Add as a hidden user message: valid API role everywhere it goes, and
+    // hidden:true keeps it out of the TUI replay. The marker survives in the
+    // content so chat_summary can locate it (superseding everything before).
     this.session.context.add({
-      role: 'summary',
-      content: summaryContent
+      role: 'user',
+      content: `<compaction-summary>\n${summaryContent}\n</compaction-summary>`,
+      hidden: true
     });
   }
 

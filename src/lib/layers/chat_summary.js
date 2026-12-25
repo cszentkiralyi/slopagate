@@ -3,10 +3,13 @@ const { Logger } = require('../../util.js');
 const chat_summary = ({ messages }) => {
   Logger.log(`chat_summary: running, ${messages.length} messages`);
 
-  // Find most-recent summary message
+  // Find most-recent compaction summary (a hidden user message whose
+  // content is wrapped in <compaction-summary> markers)
   let summaryIndex = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === 'summary') {
+    if (messages[i].role === 'user'
+        && typeof messages[i].content === 'string'
+        && messages[i].content.startsWith('<compaction-summary>')) {
       summaryIndex = i;
       break;
     }
@@ -17,10 +20,9 @@ const chat_summary = ({ messages }) => {
     return { messages };
   }
 
-  // Drop all older messages, change summary role to user
-  const ret = messages.slice(summaryIndex).map((m, i) =>
-    i === 0 ? { ...m, role: 'user' } : m
-  );
+  // Drop all older messages; the summary is already a plain user message
+  // (it just carries hidden:true, which only affects the TUI, not the API)
+  const ret = messages.slice(summaryIndex);
 
   Logger.log(`chat_summary: compacted (kept ${ret.length} messages from summary onwards)`);
   return { messages: ret };

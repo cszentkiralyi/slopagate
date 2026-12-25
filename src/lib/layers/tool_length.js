@@ -1,6 +1,5 @@
 const { Logger } = require('../../util.js');
 const Tool = require('../../tools/tool.js');
-const Context = require('../context.js');
 
 const TRIM_MSG = Tool.TRIM_MSG;
 const TRIM_MSG_LEN = TRIM_MSG.length;
@@ -15,7 +14,10 @@ const trim = (s, start, end) => {
 // c8606c2cf5c52304's 51k-token tool result.) Absolute budgets (max > 1)
 // stay char counts; the trim keeps head and tail, so a single pass can
 // leave ~2x max chars.
-const tool_length = ({ messages, config, context_window }) => {
+// estimate comes from the compaction arg (context.js passes a wrapper around
+// Context.estimate); requiring Context here would be a module-level circular
+// require that resolves to undefined.
+const tool_length = ({ messages, config, context_window, estimate }) => {
   let max = (config.max > 1) ? config.max : (config.max * context_window * 3.5),
       ret = [],
       len, d, start, end, next, args, arg,
@@ -29,7 +31,7 @@ const tool_length = ({ messages, config, context_window }) => {
       // The trim keeps head and tail, so repeat (halving) until under budget
       // or the content is too small to trim further.
       const maxTok = config.max * context_window;
-      let tok = m.tokenCount || Context.estimate(m.content);
+      let tok = m.tokenCount || estimate(m.content);
       while (tok > maxTok && len > TRIM_MSG_LEN + 64) {
         const target = Math.max(TRIM_MSG_LEN + 2, Math.floor(len / 2));
         const keep = Math.max(1, Math.floor((target - TRIM_MSG_LEN) / 2));
@@ -38,7 +40,7 @@ const tool_length = ({ messages, config, context_window }) => {
         m = { ...m };
         m.content = trim(m.content, start, end);
         len = m.content.length;
-        tok = m.tokenCount = Context.estimate(m.content);
+        tok = m.tokenCount = estimate(m.content);
       }
       if (m.content !== messages[i].content) {
         Logger.log(`[tool_length] (maxTok=${maxTok}) reduced index ${i} from ${messages[i].content.length} to ${len} chars (${tok} tok)`);
