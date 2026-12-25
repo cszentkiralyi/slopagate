@@ -671,7 +671,17 @@ class Harness {
       else if (!isNaN(value) && value.length > 0) value = parseInt(value, 10);
       
       this.config.set(key, value);
+      // Emit for the exact key written plus each enclosing object path, so a
+      // listener watching `toolOutput` still fires on a
+      // `toolOutput.tools.Bash.mode` write (and vice versa). The key is
+      // stored verbatim: /config never rewrites or corrects a path, so a
+      // per-tool setting must name the `tools` subkey to be read back by
+      // Config.toolOutputMode().
       Events.emit('config:changed', { key, value });
+      const segs = key.split('.');
+      for (let i = 1; i < segs.length; i++) {
+        Events.emit('config:changed', { key: segs.slice(0, i).join('.'), value });
+      }
       this.emitCommandMessage(`Set ${key} = ${this.config.get(key)}`);
     }
   }

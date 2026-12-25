@@ -29,6 +29,17 @@ const { Logger, formatMs, formatBodyGlyph, truncate } = require('../util.js');
  *   snapshot) but never drawn in the TUI.
  * - `<system-reminder>` content: belt-and-braces for old files.
  */
+// Does a `config:changed` key affect tool-call rendering? Matches the
+// `toolOutput` subtree: the key itself, or any key written *under* it (e.g.
+// `toolOutput.tools.Bash.mode`). The exact-key check alone let a mode write
+// set the value but skip the re-render, so the new mode never took effect.
+// Deliberately broad: /config stores paths verbatim and never corrects them,
+// so this must catch whatever the user wrote under the subtree rather than
+// trying to validate the shape here.
+function isToolOutputKey(key) {
+  return key === 'toolOutput' || String(key).startsWith('toolOutput.');
+}
+
 function isHiddenFromUser(msg) {
   return !!msg.ephemeral
     || !!msg.hidden
@@ -570,7 +581,11 @@ class Program {
       let stretch = [];
       const flush = () => {
         if (!stretch.length) return;
-        const { items } = groupToolCalls(stretch.map(withNouns), { mode: replayMode });
+        // forceMode, not mode: a forced mode outranks the per-tool settings in
+        // `toolOutput.tools`, so replaying honors the scroller's intent even
+        // when the user gave a tool its own mode. Passing `mode` alongside
+        // would only set the fallback that per-tool settings already shadow.
+        const { items } = groupToolCalls(stretch.map(withNouns), { forceMode: replayMode });
         for (const item of items) this.#appendToolItem(item);
         stretch = [];
       };
@@ -906,10 +921,12 @@ class Program {
     });
 
     Events.on('config:changed', ({ key, value }) => {
-      if (key !== 'toolOutput') return;
-      // Mode changes can reshape groups (e.g. adaptive -> barrier), so
-      // re-render the live stretch from scratch under the new config.
-      this.#resetToolGroups();
+      if (!isToolOutputKey(key)) return;
+      // Re-shape the *live* stretch under the new mode rather than dropping it:
+      // the config change applies going forward, so already-rendered groups
+      // keep their place on screen and open ones re-render in place. Resetting
+      // instead orphaned any in-flight call, whose result event then opened a
+      // fresh group rather than settling the pending member.
       this.#renderToolGroups();
       this.interface.draw();
     });
@@ -1138,4 +1155,6 @@ class Program {
 }
 
 module.exports = Program;
-module.exports = Program;
+// Named alongside the default export, matching grouping.js, so tests can
+// reach the pure helper without constructing a Program.
+module.exports.isToolOutputKey = isToolOutputKey;

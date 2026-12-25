@@ -1,6 +1,19 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { Config } = require('../src/core/config.js');
+const { isToolOutputKey } = require('../src/core/program.js');
+
+// `/config toolOutput.Bash.mode barrier` writes a leaf path under toolOutput.
+// The renderer's change handler used to match only the exact key 'toolOutput',
+// so the value was stored but the live groups were never re-rendered.
+test('isToolOutputKey matches the whole toolOutput subtree, not just the root', () => {
+  assert.equal(isToolOutputKey('toolOutput'), true);
+  assert.equal(isToolOutputKey('toolOutput.Bash.mode'), true);
+  assert.equal(isToolOutputKey('toolOutput.tools.Bash'), true);
+  assert.equal(isToolOutputKey('toolOutputDefault'), false);
+  assert.equal(isToolOutputKey('think'), false);
+  assert.equal(isToolOutputKey('toolOutputx.Bash'), false);
+});
 
 test('Config: flat get/set behaves as before', () => {
   const c = new Config({ think: false, port: 11434 });
