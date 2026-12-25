@@ -306,8 +306,21 @@ class Harness {
       this.plugins.push(new NarrationPlugin({ nudge: (msg) => this.nudge(msg) }));
     }
 
-    // Register hook handler to persist messages to session context
-    Hooks.on('before_message_add', (message) => {
+    // Register hook handler to persist messages to session context.
+    // Only persist messages from the MAIN agent's turn loop. Subagents
+    // (summary/recap) share the global hook bus; their input transcript and
+    // output summary used to leak into the session context as if the user
+    // had sent them, double-storing the summary and injecting a full
+    // transcript dump as a user message.
+    Hooks.on('before_message_add', ({ message, agentId }) => {
+      // Subagent guard: only persist messages the MAIN agent emits. The
+      // hook payload carries the emitting agent's id; summary/recap
+      // subagents have different ids and must not write to the session.
+      // A missing agentId (legacy emitter) is treated as main-agent so the
+      // guard can't silently drop all persistence.
+      if (agentId != null && agentId !== this.agent.id) {
+        return;
+      }
       // Skip genuinely empty messages. An assistant response carrying only
       // tool_calls has null content — skipping it persisted every pure
       // tool-call step as a result with no matching call, so the session
@@ -327,7 +340,18 @@ class Harness {
         const nudges = [...this.#pendingNudges];
         this.#pendingNudges.clear();
 
-        const nudgeContent = nudges.map(n => `<system-reminder>${n}</system-reminder>`).join('\n');
+        // Dedup: skip a nudge whose text already appears in the most recent
+        // non-ephemeral user message — repeated reminders ("you've made N
+        // write operations...") piled up verbatim in the transcript.
+        const msgs = this.session.context.messages;
+        let lastUser = null;
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          if (msgs[i].role === 'user' && !msgs[i].ephemeral) { lastUser = msgs[i]; break; }
+        }
+        const fresh = nudges.filter(n => !(lastUser && String(lastUser.content || '').includes(n)));
+        if (!fresh.length) return;
+
+        const nudgeContent = fresh.map(n => `<system-reminder>${n}</system-reminder>`).join('\n');
         const nudgeMessage = { role: 'user', content: nudgeContent, ephemeral: true };
         this.session.context.add(nudgeMessage);
       }

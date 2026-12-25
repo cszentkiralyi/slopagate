@@ -1,5 +1,6 @@
 const { Logger } = require('../util.js');
 const Hooks = require('./hooks.js');  // global singleton
+const { randomUUID } = require('node:crypto');
 
 /**
  * Agent - Pure turn loop orchestrator.
@@ -13,6 +14,10 @@ const Hooks = require('./hooks.js');  // global singleton
  */
 class Agent {
   constructor(props) {
+    // Stable identity for hook payloads: listeners (e.g. the session
+    // persistence handler) can tell main-agent traffic from subagent
+    // traffic without holding a reference to the agent itself.
+    this.id = props.id || randomUUID();
     this.callbacks = props.callbacks;
     this.config = props.config;
     this.context = props.context;
@@ -48,11 +53,15 @@ class Agent {
     
     // Fire 'before_agent_turn' hook at the start of each agent turn
     Hooks.emit('before_agent_turn');
-    // Fire 'before_message_add' hook before adding to context
-    Hooks.emit('before_message_add', { role: 'user', content: userMessage });
-    
+    // Fire 'before_message_add' hook before adding to context. The payload
+    // carries the emitting agent's id so listeners can tell main-agent
+    // traffic from subagent traffic (summary/recap agents share the global
+    // hook bus and must not persist into the session transcript).
+    const userMsg = { role: 'user', content: userMessage };
+    Hooks.emit('before_message_add', { message: userMsg, agentId: this.id });
+
     // Add user message to context
-    this.context.add({ role: 'user', content: userMessage });
+    this.context.add(userMsg);
     this.onContextChange?.();
     
     // Turn loop: send, parse, handle tools, repeat
@@ -96,8 +105,9 @@ class Agent {
       
       // Add model's single message to context once
       this.callbacks?.onModelContent?.(content);
-      Hooks.emit('before_message_add', { role: 'assistant', content, tool_calls: toolCalls });
-      this.context.add({ role: 'assistant', content, tool_calls: toolCalls });
+      const assistantMsg = { role: 'assistant', content, tool_calls: toolCalls };
+      Hooks.emit('before_message_add', { message: assistantMsg, agentId: this.id });
+      this.context.add(assistantMsg);
       this.onContextChange?.();
       
       // Mark that the model has responded — no longer safe to undo user message
@@ -108,8 +118,12 @@ class Agent {
       // If tool calls, execute them and return results for next iteration
       if (toolCalls && toolCalls.length > 0) {
         toolResults = this.callbacks?.onToolCalls ? await this.callbacks.onToolCalls(toolCalls) : [];
-        Hooks.emit('before_message_add', { role: 'tool', content: JSON.stringify(toolResults) });
-        this.context.add({ role: 'tool', content: JSON.stringify(toolResults) });
+        // Same payload shape as the other emits: the persistence handler
+        // destructures { message, agentId }, so a legacy positional payload
+        // would be dropped silently.
+        const toolMsg = { role: 'tool', content: JSON.stringify(toolResults) };
+        Hooks.emit('before_message_add', { message: toolMsg, agentId: this.id });
+        this.context.add(toolMsg);
         this.onContextChange?.();
         
         // Compact after tool results to prevent context from filling up

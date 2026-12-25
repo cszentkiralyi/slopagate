@@ -34,7 +34,7 @@ class NarrationPlugin {
     Hooks.on('after_tool_call', ({ success }) => {
       if (success) this.#silentToolCalls++;
     });
-    Hooks.on('before_message_add', (message) => {
+    Hooks.on('before_message_add', ({ message }) => {
       if (message?.role === 'assistant'
           && typeof message.content === 'string'
           && message.content.trim()) {

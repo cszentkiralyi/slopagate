@@ -33,7 +33,12 @@ function loadPersistHandler() {
   const HooksShim = {
     on: (name, fn) => { assert.equal(name, 'before_message_add'); registered.push(fn); }
   };
-  const stub = { session: { context: { messages: [], add(m) { this.messages.push(m); } } } };
+  // The handler's subagent guard compares agentId against this.agent.id, so
+  // the stub must carry the agent the handler closes over.
+  const stub = {
+    agent: { id: 'main-agent' },
+    session: { context: { messages: [], add(m) { this.messages.push(m); } } },
+  };
   // The block is a statement (Hooks.on(...) evaluates to undefined), so wrap
   // it in an IIFE invoked with the stub receiver — the arrow handler then
   // closes over the stub as its lexical `this`.
@@ -49,9 +54,12 @@ const persist = persistHandler.handle;
 
 test('assistant message carrying only tool_calls is persisted', (t) => {
   persist({
-    role: 'assistant',
-    content: null,
-    tool_calls: [{ type: 'function', id: 'c1', function: { name: 'Bash', arguments: { command: 'ls' } } }]
+    agentId: 'main-agent',
+    message: {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{ type: 'function', id: 'c1', function: { name: 'Bash', arguments: { command: 'ls' } } }]
+    }
   });
   // Before the fix this was dropped (null content), persisting the tool
   // result with no matching call — the session that replayed with zero
@@ -62,13 +70,22 @@ test('assistant message carrying only tool_calls is persisted', (t) => {
 
 test('empty assistant message (no content, no tool_calls) is not persisted', (t) => {
   const before = persistHandler.messages.length;
-  persist({ role: 'assistant', content: null, tool_calls: [] });
-  persist({ role: 'assistant', content: '   ', tool_calls: [] });
-  persist({ role: 'user', content: '' });
+  persist({ agentId: 'main-agent', message: { role: 'assistant', content: null, tool_calls: [] } });
+  persist({ agentId: 'main-agent', message: { role: 'assistant', content: '   ', tool_calls: [] } });
+  persist({ agentId: 'main-agent', message: { role: 'user', content: '' } });
   assert.equal(persistHandler.messages.length, before);
 });
 
 test('narration assistant message is persisted', (t) => {
-  persist({ role: 'assistant', content: 'Looking into it.', tool_calls: [] });
+  persist({ agentId: 'main-agent', message: { role: 'assistant', content: 'Looking into it.', tool_calls: [] } });
   assert.equal(persistHandler.messages.at(-1).content, 'Looking into it.');
+});
+
+test('subagent messages are not persisted (agentId mismatch)', (t) => {
+  const before = persistHandler.messages.length;
+  // Summary/recap subagents share the global hook bus; their transcript
+  // input and summary output used to leak into the session context.
+  persist({ agentId: 'some-subagent', message: { role: 'user', content: 'user: big transcript dump' } });
+  persist({ agentId: 'some-subagent', message: { role: 'assistant', content: '## Summary ...', tool_calls: [] } });
+  assert.equal(persistHandler.messages.length, before);
 });

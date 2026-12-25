@@ -168,7 +168,54 @@ class Context {
     this.#appendOnly = options.appendOnly ?? false;
   }
 
-  add(...messages) {
+  /**
+   * Tokens below which a message is never truncated — mangling something
+   * this small buys no headroom and costs fidelity.
+   */
+  static ADMISSION_FLOOR = 1024;
+
+  /**
+   * Headroom in tokens before the compaction watermark, looked up just-in-
+   * time so mid-session config changes (window, aggression level) apply.
+   * Returns Infinity for append-only (master) contexts, which never cull —
+   * admission control belongs to the working (forked) context.
+   */
+  #headroom() {
+    if (this.#appendOnly) return Infinity;
+    const cfg = CONTEXT_CONFIGS[this.aggression_level] || {};
+    const watermark = cfg.high_saturation ?? 1;
+    const window = this.config.get('context_window');
+    if (!window) return Infinity;
+    return window * watermark - this.estimates.total;
+  }
+
+  /**
+   * Trim a message's content so it fits the remaining headroom. Keeps the
+   * front of the content (tool outputs front-load the signal) and appends a
+   * marker. Returns the message unchanged when truncation isn't needed or
+   * isn't allowed (verbatim/user messages, tiny messages, no headroom math).
+   */
+  #admit(msg) {
+    if (msg.verbatim || typeof msg.content !== 'string') return msg;
+    const headroom = this.#headroom();
+    const size = Context.estimate(msg.content);
+    if (size <= headroom || size <= Context.ADMISSION_FLOOR) return msg;
+    const budget = headroom - Context.estimate('\n[truncated]');
+    if (budget < Context.ADMISSION_FLOOR) return msg; // not worth mangling
+    // Binary-search the longest prefix of chars that fits the budget.
+    let lo = 0, hi = msg.content.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (Context.estimate(msg.content.slice(0, mid)) <= budget) lo = mid;
+      else hi = mid - 1;
+    }
+    const omitted = size - Context.estimate(msg.content.slice(0, lo));
+    Logger.log(`Context.add: truncating ${msg.role} message ${size} -> ~${size - omitted} tok (${omitted} omitted, headroom ${Math.round(headroom)} tok)`);
+    return { ...msg, content: msg.content.slice(0, lo) + `\n[truncated: ~${omitted} tokens omitted]`, truncated: true };
+  }
+
+  add(...incoming) {
+    const messages = incoming.map(m => this.#admit(m));
     for (const msg of messages) {
       if (!('tokenCount' in msg) && msg.content !== undefined) {
         msg.tokenCount = Context.estimate(msg.content);
