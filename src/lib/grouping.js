@@ -647,8 +647,151 @@ function storedToolBlocks(content) {
   return parsed.filter(b => b && typeof b === 'object');
 }
 
+/* Walk stored session messages, turning them into display items and handing
+ * them to `onMessage` / `onToolItem`. The shared transcript walk from
+ * program.js: one grouping engine drives session resume (coalesced, into the
+ * TUI) and the transcript scroller (barrier, into a line buffer), per
+ * tool_call_refactor.md:69. Pure — callbacks only, no TUI, no Harness — so it
+ * is directly testable.
+ *
+ * The stored-message handling here is load-bearing and easy to get wrong:
+ * a user turn spans several assistant messages plus their tool results, and
+ * the old resume code watched only assistant tool_calls and *skipped every
+ * role:'tool' message*, so a turn whose calls were stored as result blocks
+ * alone replayed as nothing at all.
+ *
+ * opts:
+ *   messages  — stored session messages (master context)
+ *   mode      — forced verbosity ('barrier' for the scroller)
+ *   prompt    — glyph prefixed to user turns
+ *   renderMd  — (text) => ansi, for assistant narration; identity by default
+ *   toolbox   — { get(name) => tool } for re-supplying unpersisted nouns
+ */
+function walkTranscript({
+  messages = [],
+  mode = 'barrier',
+  prompt = '❯ ',
+  renderMd = (text) => text,
+  toolbox = { get: () => undefined },
+  onMessage = () => {},
+  onToolItem = () => {}
+} = {}) {
+  // Tool nouns are never persisted, so re-supply them from the live Tool
+  // instances — the same thing the live path gets for free.
+  const withNouns = (call) => {
+    const tool = toolbox.get(call.name);
+    return { ...call, nounSingular: tool?.nounSingular, nounPlural: tool?.nounPlural };
+  };
+
+  // Flush the stretch accumulated so far into display items.
+  let stretch = [];
+  const flush = () => {
+    if (!stretch.length) return;
+    // forceMode, not mode: a forced mode outranks the per-tool settings in
+    // `toolOutput.tools`, so a caller that forces a mode (resume coalesces,
+    // the scroller forces barrier) is honored even when the user gave a tool
+    // its own mode. Passing `mode` alongside would only set the fallback that
+    // per-tool settings already shadow.
+    const { items } = groupToolCalls(stretch.map(withNouns), { forceMode: mode });
+    for (const item of items) onToolItem(item);
+    stretch = [];
+  };
+
+  for (const msg of messages) {
+    if (isHiddenFromUser(msg)) continue;
+    if (msg.role === 'user') {
+      flush();
+      // role 'user', not 'model': the interface styles a user turn
+      // differently (prompt glyph, color). Mapping it to 'model' made
+      // resumed input render as model output. Same prompt styling as
+      // the live path, so replay matches what was originally shown.
+      onMessage({ role: 'user', content: prompt + (msg.content || '') });
+      continue;
+    }
+    if (msg.role === 'assistant' || msg.role === 'model') {
+      // Visible text ends the current stretch (it's the boundary the
+      // model draws between its work and its narration).
+      const trimmed = (msg.content || '').trim();
+      if (trimmed) {
+        flush();
+        onMessage({ role: 'model', content: renderMd(trimmed) });
+      }
+      if (msg.tool_calls?.length) {
+        for (const tc of msg.tool_calls) {
+          const name = tc.function?.name;
+          if (name) stretch.push({ name, callId: tc.id, state: 'done' });
+        }
+      }
+      continue;
+    }
+    if (msg.role === 'tool') {
+      // Stored results carry their name/call id inside the content, not
+      // on the envelope; grouping.js unwraps that.
+      stretch.push({ ...msg, role: 'tool' });
+      continue;
+    }
+    onMessage({ role: msg.role, content: msg.content });
+  }
+  // Trailing calls after the last visible message still need their items.
+  flush();
+}
+
+function isHiddenFromUser(msg) {
+  return !!msg.ephemeral
+    || !!msg.hidden
+    || (typeof msg.content === 'string' && msg.content.includes('<system-reminder>'));
+}
+
+/* Flatten stored session messages into display lines at a forced verbosity —
+ * the scroller's buffer. Mirrors the live TUI's roles: user turns get the
+ * prompt glyph (colored), model text passes through the caller's markdown
+ * renderer, tool items render as their subject (dimmed) with the body's
+ * pre-glyphed lines under it. Pure, so tests cover the scroller's actual
+ * content without booting a Program. */
+function transcriptLines({
+  messages = [],
+  mode = 'barrier',
+  prompt = '❯ ',
+  renderMd = (text) => text,
+  toolbox = { get: () => undefined }
+} = {}) {
+  const lines = [];
+  walkTranscript({
+    messages,
+    mode,
+    prompt,
+    renderMd,
+    toolbox,
+    // walkTranscript already prefixes the user glyph (the interface styles
+    // user turns from the message content), so only color here.
+    onMessage: (m) => {
+      if (m.role === 'user') lines.push(ANSI.fg(m.content || '', 117));
+      else lines.push(m.content || '');
+    },
+    onToolItem: (item) => {
+      if (item.kind === 'count' || (!item.subject && !item.body)) {
+        lines.push(item.text || '');
+        return;
+      }
+      lines.push(ANSI.fg(item.subject, 248));
+      // The body arrives pre-glyphed and indented from grouping.js
+      // (standaloneDisplay prefixes "└ " / alignment spaces), so pass it
+      // through as-is rather than indenting a second time.
+      if (item.body) {
+        for (const bodyLine of String(item.body).split('\n')) {
+          lines.push(bodyLine);
+        }
+      }
+    }
+  });
+  return lines;
+}
+
 module.exports = {
   storedToolBlocks,
+  walkTranscript,
+  transcriptLines,
+  isHiddenFromUser,
   MODES,
   MINIMAL_VERBS,
   MAX_DISPLAY_LINES,

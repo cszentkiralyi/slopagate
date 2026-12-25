@@ -11,6 +11,8 @@ class Terminal extends Container {
   
   #last_draw = null;
   #next_draw_id = null;
+  #suspended = false;
+  #keyInterceptor = null;
   
   name = 'Terminal';
   
@@ -37,8 +39,41 @@ class Terminal extends Container {
     console.log(ANSI.showCursor());
     process.stdin.setRawMode(this.#was_raw);
   }
-  
+
+  /* Suspend: stop drawing and stop routing keys to the focused component, so
+   * something else (the scroller) can own the screen. The pending-draw timer
+   * is cleared rather than let to fire into the alternate buffer; a draw
+   * requested while suspended is *not* queued, because whatever was pending
+   * belongs to the screen we just left. Returns a resume() that must be
+   * called to restore normal operation — the scroller redraws on resume so
+   * the user sees the live UI current as of their return. */
+  suspend() {
+    if (this.#suspended) return () => {};
+    this.#suspended = true;
+    if (this.#next_draw_id) {
+      clearTimeout(this.#next_draw_id);
+      this.#next_draw_id = null;
+    }
+    // takeFocus() nulls this.focused, so remember it to hand back on resume.
+    const focus = this.focused;
+    this.takeFocus();
+    let resumed = false;
+    return () => {
+      if (resumed) return;
+      resumed = true;
+      this.#suspended = false;
+      if (focus && focus !== this.focused) this.giveFocus(focus);
+      this.#first_draw = true; // force a full redraw of the restored screen
+      this.draw();
+    };
+  }
+
+  get suspended() { return this.#suspended; }
+
   draw() {
+    // Suspended: the alternate-screen owner is drawing. Touching stdout here
+    // would corrupt their screen, and re-entering would strand the main TUI.
+    if (this.#suspended) return;
     let nextDrawMs = this.#last_draw + Terminal.DRAW_GAP_MS,
         now = Date.now();
     //this.log(JSON.stringify({ nextDrawMs, now, last_draw: this.#last_draw, gap: Terminal.DRAW_GAP_MS }))
@@ -108,7 +143,18 @@ class Terminal extends Container {
   takeFocus() {
     this.focused = null;
   }
+  /* Route a keypress. `keyInterceptor`, if set, gets first refusal: the
+   * transcript scroller uses it to claim ^O and the scroll chords while it
+   * owns the screen. It must exist because suspend() takes focus away (so the
+   * main TUI's handlers stay inert) — the scroller is not a child component,
+   * so `focused` can't be how it receives keys. Returning true means the key
+   * was consumed; the normal focus/draw path is then skipped. */
+  setKeyInterceptor(fn) {
+    this.#keyInterceptor = fn;
+  }
+
   async key(k) {
+    if (this.#keyInterceptor && this.#keyInterceptor(k)) return;
     //this.log(`key() going to ${this.focused} ${this.focused && this.focused.key}`)
     if (this.focused && this.focused.key) {
       await this.focused.key(k);

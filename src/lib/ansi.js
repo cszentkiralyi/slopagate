@@ -68,6 +68,25 @@ class ANSI {
     return ANSI.esc(text, `\x1B[9m`);
   }
   
+  // Alternate screen buffer (smcup/rmcup). The scroller lives here so that
+  // leaving it lets the terminal restore the main TUI and all real
+  // scrollback, instead of us having to redraw over it.
+  static smcup() {
+    return `\x1B[?1049h`;
+  }
+  static rmcup() {
+    return `\x1B[?1049l`;
+  }
+  static saveCursor() {
+    return `\x1B[s`;
+  }
+  static restoreCursor() {
+    return `\x1B[u`;
+  }
+  static home() {
+    return `\x1B[H`;
+  }
+
   static hideCursor() {
     return `\x1B[?25l`;
   }

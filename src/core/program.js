@@ -11,6 +11,8 @@ const ANSI = require('../lib/ansi.js');
 const Harness = require('../lib/harness.js');
 const { PromptDoc } = require('../lib/promptdoc.js');
 const Interface = require('./interface.js');
+const { walkTranscript } = require('../lib/grouping.js');
+const Scroller = require('../lib/components/scroller.js');
 const Slopdown = require('../lib/sd.js');
 const Skills = require('../lib/skills.js');
 
@@ -40,11 +42,8 @@ function isToolOutputKey(key) {
   return key === 'toolOutput' || String(key).startsWith('toolOutput.');
 }
 
-function isHiddenFromUser(msg) {
-  return !!msg.ephemeral
-    || !!msg.hidden
-    || (typeof msg.content === 'string' && msg.content.includes('<system-reminder>'));
-}
+// Shared with the transcript scroller; one definition, one semantics.
+const { isHiddenFromUser } = require('../lib/grouping.js');
 
 function recentTurnsCutoff(messages, count = 5) {
   let userCount = 0;
@@ -77,7 +76,7 @@ async function askWhilePaused(harness, id, ask) {
     resume?.();
   }
 }
-const { groupToolCalls, MODES } = require('../lib/grouping.js');
+const { groupToolCalls, transcriptLines, MODES } = require('../lib/grouping.js');
 
 class Program {
   /**
@@ -215,6 +214,131 @@ class Program {
           ...(item.state && { state: item.state }),
         });
     this.#toolGroups.set(item.key, msg);
+  }
+
+  /* Walk stored session messages, turning them into display items and handing
+   * them to `onMessage` / `onToolItem`. Thin adapter over the shared pure
+   * transcriptLines (grouping.js): resume feeds items to the TUI, the scroller
+   * feeds them to a line buffer. The walk itself lives there so both paths —
+   * and the tests — share one implementation.
+   */
+  #walkTranscript({ messages, mode, onMessage, onToolItem }) {
+    walkTranscript({
+      messages,
+      mode,
+      prompt: this.input_modes.find(m => m.name === 'normal')?.prompt || Interface.CLI_PROMPT,
+      renderMd: (text) => this.md.toAnsi(text),
+      toolbox: this.harness.toolbox,
+      onMessage,
+      onToolItem
+    });
+  }
+
+  /* Full-session transcript scroller (tool_call_refactor.md:52-64).
+   *
+   * Renders every tool call in "barrier" mode — the most verbose, one item
+   * per call, never grouped — in the alternate screen buffer. Toggled by ^O
+   * or /scroller; ^O and Esc both close it. */
+  #scroller = null;
+
+  /* The toggle entry point both the 'program:scroller' event and the ^O
+   * interceptor call. Exposed for tests as a method reference (not a static):
+   * private methods and fields aren't reachable from outside the class, so
+   * without this seam the whole wiring is untestable. External callers must
+   * still go through the event. */
+  scrollerToggle() { return this.#toggleScroller(); }
+
+  #toggleScroller() {
+    if (this.#scroller?.active) {
+      this.#scroller.close();
+      return;
+    }
+    // The master context, not a fork: the scroller shows what actually
+    // happened, so it must see every message including compaction summaries
+    // and hidden todo snapshots (which #walkTranscript filters itself).
+    const messages = this.harness.session.context.messages || [];
+    if (!messages.length) {
+      this.interface.addMessage({ role: 'startup', content: 'Nothing to scroll — no messages yet.' });
+      return;
+    }
+
+    if (!this.#scroller) {
+      /* `terminal` is not optional. The scroller must be able to suspend the
+       * main TUI: without it the live UI keeps diff-drawing over the
+       * alternate buffer's rows (interleaving garbage into our frames), and
+       * `focused` stays on the text input, so the arrow keys the terminal
+       * sends for scroll-wheel gestures get consumed as input-history recall
+       * instead of scrolling. Pass it so open() can call suspend(). */
+      this.#scroller = new Scroller({
+        terminal: this.interface.terminal,
+        onExit: () => this.#onScrollerExit()
+      });
+    }
+    this.#scroller.setLines(this.#buildTranscriptLines(messages));
+    this.#scroller.open();
+    return this.#scroller;
+  }
+
+  /* The scroller instance, for tests (and nothing else — the interceptor and
+   * the event listener own the real open/close path). */
+  get activeScroller() { return this.#scroller; }
+
+  /* The interceptor #installScrollerKeys registers, for tests: the app wires
+   * it through interface.setKeyInterceptor, which a stub Program can't do
+   * without capturing the callback. */
+  get scrollerKeyInterceptor() { return this.#scrollerKeys; }
+
+  #scrollerKeys = null;
+
+  /* Startup wiring for the scroller: the 'program:scroller' event listener
+   * and the key interceptor, installed as one unit. Split out of start() so
+   * tests can exercise the real wiring (interceptor + event) without
+   * booting the app — and so both paths stay in sync. */
+  installScrollerWiring() {
+    Events.on('program:scroller', () => this.scrollerToggle());
+    this.#installScrollerKeys();
+  }
+
+  #onScrollerExit() {
+    // The main TUI is restored and redrawn on resume, but a turn may have
+    // finished while we were away; a normal draw picks up whatever changed.
+    this.interface.draw();
+  }
+
+  /* The one key interceptor for the scroller, installed once and left in
+   * place. It handles both states because ^O has to open *and* close the
+   * scroller, and while it's open every key belongs to it (it owns the whole
+   * screen, so nothing typed belongs to the main TUI). The scroller isn't in
+   * the child tree, so this is the only way it can receive input.
+   *
+   * Registered at the terminal level rather than in chatInput.onInput because
+   * onInput only fires on submitted text — a bare chord never reaches it. */
+  #installScrollerKeys() {
+    this.#scrollerKeys = (k) => {
+      const active = this.#scroller?.active;
+      if (k === '\x0F') { // ^O
+        if (active) this.#scroller.close();
+        else this.#toggleScroller();
+        return true;
+      }
+      if (!active) return false;
+      this.#scroller.key(k);
+      return true;
+    };
+    this.interface.setKeyInterceptor(this.#scrollerKeys);
+  }
+
+  /* Flatten the whole session into display lines at barrier verbosity.
+   * Shared implementation in grouping.js (transcriptLines), so the scroller's
+   * content is covered by the same pure function the tests exercise. */
+  #buildTranscriptLines(messages) {
+    return transcriptLines({
+      messages,
+      mode: 'barrier',
+      prompt: this.input_modes.find(m => m.name === 'normal')?.prompt || Interface.CLI_PROMPT,
+      renderMd: (text) => this.md.toAnsi(text),
+      toolbox: this.harness.toolbox
+    });
   }
 
   // Noun pairs for the registered tools, keyed by tool name. Nouns are never
@@ -555,81 +679,21 @@ class Program {
     // Auto-clean old sessions on startup
     this.harness.sessionManager.cleanup({ maxCount: 20 });
 
-    // Render last 5 turns if we resumed a session
+    // Render last 5 turns if we resumed a session.
+    // The scroller shows the whole session at barrier verbosity; both walk the
+    // same stored messages through the same grouping engine, so they share
+    // this.#walkTranscript and differ only in mode and where the output goes.
     if (this.session?.messages && this.session.messages.length) {
-      const cutoff = recentTurnsCutoff(this.session.messages, 5);
-      // Replay runs the same grouping engine the live TUI uses. A user turn
-      // spans several stored assistant messages plus their tool results, and
-      // grouping.js knows how to fold that stretch into one display item —
-      // the old code hand-rolled this by watching only assistant tool_calls
-      // and *skipped every role:'tool' message*, so a turn whose calls were
-      // stored as result blocks alone replayed as nothing at all.
-      //
-      // Per spec (tool_call_refactor.md:40-41) the harness may override the
-      // user's mode; for resume we coalesce, since the user is catching up
-      // rather than watching work happen live. The scroller is where full
-      // tool calls get shown regardless of mode.
-      const replayMode = 'coalesce';
-      // Tool nouns are never persisted, so re-supply them from the live Tool
-      // instances — the same thing the live path gets for free.
-      const withNouns = (call) => {
-        const tool = this.harness.toolbox.get(call.name);
-        return { ...call, nounSingular: tool?.nounSingular, nounPlural: tool?.nounPlural };
-      };
-
-      // Flush the stretch accumulated so far into display items.
-      let stretch = [];
-      const flush = () => {
-        if (!stretch.length) return;
-        // forceMode, not mode: a forced mode outranks the per-tool settings in
-        // `toolOutput.tools`, so replaying honors the scroller's intent even
-        // when the user gave a tool its own mode. Passing `mode` alongside
-        // would only set the fallback that per-tool settings already shadow.
-        const { items } = groupToolCalls(stretch.map(withNouns), { forceMode: replayMode });
-        for (const item of items) this.#appendToolItem(item);
-        stretch = [];
-      };
-
-      for (const msg of this.session.messages.slice(cutoff)) {
-        if (isHiddenFromUser(msg)) continue;
-        if (msg.role === 'user') {
-          flush();
-          // role 'user', not 'model': the interface styles a user turn
-          // differently (prompt glyph, color). Mapping it to 'model' made
-          // resumed input render as model output. Same prompt styling as
-          // the live path, so replay matches what was originally shown.
-          const mode = this.input_modes.find(m => m.name === 'normal');
-          this.interface.addMessage({ role: 'user', content: (mode?.prompt || Interface.CLI_PROMPT) + msg.content });
-          continue;
-        }
-        if (msg.role === 'assistant' || msg.role === 'model') {
-          // Visible text ends the current stretch (it's the boundary the
-          // model draws between its work and its narration).
-          const trimmed = (msg.content || '').trim();
-          if (trimmed) {
-            flush();
-            this.interface.addMessage({ role: 'model', content: this.md.toAnsi(trimmed) });
-          }
-          if (msg.tool_calls?.length) {
-            for (const tc of msg.tool_calls) {
-              const name = tc.function?.name;
-              if (name) stretch.push({ name, callId: tc.id, state: 'done' });
-            }
-          }
-          continue;
-        }
-        if (msg.role === 'tool') {
-          // Stored results carry their name/call id inside the content, not
-          // on the envelope; grouping.js unwraps that.
-          stretch.push({ ...msg, role: 'tool' });
-          continue;
-        }
-        this.interface.addMessage({ role: msg.role, content: msg.content });
-      }
-      // Trailing calls after the last visible message still need their items.
-      flush();
+      this.#walkTranscript({
+        messages: this.session.messages.slice(recentTurnsCutoff(this.session.messages, 5)),
+        mode: 'coalesce',
+        onMessage: (m) => this.interface.addMessage(m),
+        onToolItem: (item) => this.#appendToolItem(item)
+      });
       this.interface.draw();
     }
+
+    this.installScrollerWiring();
 
     Events.on('command:start', ({ id, name }) => {
       const msg = this.interface.addMessage({

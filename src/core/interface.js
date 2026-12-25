@@ -91,8 +91,35 @@ class Interface {
     };
   }
 
-  async dispose() { 
+  async dispose() {
     await this.#terminal.dispose();
+  }
+
+  /* The underlying Terminal. Exposed because the scroller needs a direct
+   * handle to suspend it; suspend()/setKeyInterceptor() cover most needs but
+   * the scroller holds its terminal reference for its own open/close path. */
+  get terminal() {
+    return this.#terminal;
+  }
+
+  /* Stop the main TUI drawing and take focus away, returning a resume().
+   * Used by the transcript scroller, which owns the whole screen while it's
+   * up: nothing here can be shown in the alternate buffer, and a draw from
+   * either side would corrupt the other's frame. Also suppresses the
+   * scheduled drawLater redraws for the same reason. */
+  suspend() {
+    if (this.#draw_timeout) {
+      clearTimeout(this.#draw_timeout.id);
+      this.#draw_timeout = null;
+    }
+    return this.#terminal.suspend();
+  }
+
+  /* Give the key interceptor through to the terminal, so a full-screen
+   * component that isn't part of the child tree (the scroller) can still see
+   * keypresses. Pass null to clear. */
+  setKeyInterceptor(fn) {
+    this.#terminal.setKeyInterceptor(fn);
   }
   
   registerId(component) {

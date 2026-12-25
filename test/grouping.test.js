@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { groupToolCalls, summarizeToolCalls, storedToolBlocks } = require('../src/lib/grouping.js');
 const ANSI = require('../src/lib/ansi.js');
+const Scroller = require('../src/lib/components/scroller.js');
 
 const NOUNS = {
   Read: ['file', 'files'],
@@ -341,4 +342,436 @@ test('break item closes open groups', () => {
   assert.equal(items.length, 2);
   assert.equal(items[0].subject, 'Read(a.js)');
   assert.equal(items[1].subject, 'Bash(ls)');
+});
+
+// --- transcript scroller ---
+
+/* The scroller writes frames straight to fd 1 rather than going through
+ * Terminal's diff loop (it owns the alternate buffer). Capture instead of
+ * emitting to the test runner's own stdout. */
+/* Array captureFrames writes into, so a test can inspect frames *while* it
+ * runs instead of only after the callback returns. */
+let liveFrames = [];
+
+function captureFrames(fn) {
+  const fs = require('node:fs');
+  const real = fs.writeSync;
+  const frames = liveFrames;
+  // Match on process.stdout.fd, not a hardcoded 1: under the test runner the
+  // child's stdout is a pipe on a different fd, and keying off 1 silently
+  // drops every frame, making draw assertions pass or fail for the wrong
+  // reason.
+  const stdoutFd = process.stdout.fd;
+  fs.writeSync = (fd, data) => {
+    if (fd === stdoutFd || fd === 1 || fd === undefined) frames.push(String(data));
+    return 0;
+  };
+  frames.length = 0;
+  try {
+    const result = fn();
+    return { frames, result };
+  } finally {
+    fs.writeSync = real;
+  }
+}
+
+test('scroller: entering the alt buffer and leaving restores it', () => {
+  const { frames } = captureFrames(() => {
+    const s = new Scroller({ lines: ['a', 'b', 'c'] });
+    s.open();
+    s.close();
+  });
+  const all = frames.join('');
+  assert.ok(all.includes('\x1B[?1049h'), 'should enter the alternate buffer');
+  assert.ok(all.includes('\x1B[?1049l'), 'should leave the alternate buffer');
+  assert.ok(all.indexOf('\x1B[?1049h') < all.indexOf('\x1B[?1049l'), 'in that order');
+});
+
+test('scroller: open/close are idempotent', () => {
+  const { frames } = captureFrames(() => {
+    const s = new Scroller({ lines: ['a'] });
+    s.open();
+    s.open();      // no second smcup
+    s.close();
+    s.close();     // no second rmcup
+  });
+  const all = frames.join('');
+  assert.equal(all.split('\x1B[?1049h').length - 1, 1);
+  assert.equal(all.split('\x1B[?1049l').length - 1, 1);
+});
+
+test('scroller: a stray close while closed writes nothing', () => {
+  const { frames } = captureFrames(() => {
+    new Scroller({ lines: ['a'] }).close();
+  });
+  assert.equal(frames.length, 0);
+});
+
+test('scroller: opens at the end of the transcript, not the start', () => {
+  const many = Array.from({ length: 200 }, (_, i) => `line ${i}`);
+  const { frames } = captureFrames(() => {
+    const s = new Scroller({ lines: many });
+    s.open();
+    s.close();
+  });
+  const all = frames.join('');
+  // The most recent line should be drawn; the oldest should be scrolled off.
+  assert.ok(all.includes('line 199'), 'newest line visible');
+  assert.ok(!all.includes('line 0\n'), 'oldest line not visible');
+});
+
+test('scroller: scrolling up reveals older lines and clamps at both ends', () => {
+  const many = Array.from({ length: 200 }, (_, i) => `line ${i}`);
+  const { frames, result } = captureFrames(() => {
+    const s = new Scroller({ lines: many });
+    s.open();
+    s.scrollTo(1000);
+    assert.equal(s.active, true);
+    const atTop = s.lines.join('').includes('line 0');
+    s.scrollTo(-5);
+    s.close();
+    return { atTop };
+  });
+  assert.ok(result.atTop, 'scrolling far past the end clamps to the oldest line');
+  // A redraw followed the clamp and included the top of the transcript.
+  assert.ok(frames.join('').includes('line 0'));
+});
+
+test('scroller: ^O and Esc both close it, and onExit fires once', () => {
+  for (const chord of ['\x0F', '\x1B']) {
+    let exits = 0;
+    const { frames } = captureFrames(() => {
+      const s = new Scroller({ lines: ['a', 'b'], onExit: () => exits++ });
+      s.open();
+      s.key(chord);
+      assert.equal(s.active, false, `${JSON.stringify(chord)} should close it`);
+    });
+    assert.equal(exits, 1, `${JSON.stringify(chord)} fires onExit once`);
+    assert.ok(frames.join('').includes('\x1B[?1049l'));
+  }
+});
+
+test('scroller: vi and arrow chords scroll', () => {
+  const many = Array.from({ length: 100 }, (_, i) => `line ${i}`);
+  const { frames } = captureFrames(() => {
+    const s = new Scroller({ lines: many });
+    s.open();
+    s.key('k');       // up one
+    s.key('\x1B[A');  // up one (arrow)
+    s.key('j');       // down one
+    s.key(' ');       // page down
+    s.close();
+  });
+  // Four scroll chords should each have produced a redraw frame.
+  assert.ok(frames.length >= 4, `expected several redraws, got ${frames.length}`);
+});
+
+test('scroller: setLines clamps the window when the transcript shrinks', () => {
+  const { frames, result } = captureFrames(() => {
+    const s = new Scroller({ lines: Array.from({ length: 100 }, (_, i) => `line ${i}`) });
+    s.open();
+    s.setLines(['only']);
+    s.close();
+    return s.lines;
+  });
+  assert.equal(result.length, 1);
+  assert.ok(frames.join('').includes('only'));
+});
+
+test('scroller: a frame always fills the terminal height', () => {
+  // A short transcript must not leave stale rows from a previous frame.
+  const { frames } = captureFrames(() => {
+    const s = new Scroller({ lines: ['a', 'b', 'c'] });
+    s.open();
+    s.close();
+  });
+  // open() writes smcup and the frame as separate writes, so select the frame
+  // rather than assuming an index. Rows are newline-separated; the status bar
+  // is the final row and carries no trailing newline.
+  const frame = frames.find((f) => f.includes('\x1b[H'));
+  const rows = frame.split('\r\n').filter(Boolean);
+  assert.ok(rows.length >= (process.stdout.rows || 24), 'frame padded to full height');
+  // And it must not overflow: a wrapped line that pushed rows past the bottom
+  // would scroll the alternate buffer itself.
+  assert.ok(rows.length <= (process.stdout.rows || 24), 'frame capped at screen height');
+});
+
+/* Text.fit word-wraps but does not split a word longer than the width, so a
+ * raw 400-char tool result used to come back as one 400-cell row. The
+ * terminal would wrap it, pushing the frame past the bottom and scrolling the
+ * alternate buffer — the exact runaway the scroller exists to prevent. */
+for (const [name, lines] of Object.entries({
+  'a single over-long word': ['prompt', 'x'.repeat(400), 'reply'],
+  'many medium words': [Array.from({ length: 400 }, () => 'word').join(' ')],
+  'full-width CJK': ['你好世界'.repeat(120)],
+  'emoji': ['\u{1F600}'.repeat(300)],
+  'embedded ANSI colours': ['\x1b[31mred\x1b[0m '.repeat(200)]
+})) {
+  test(`scroller: frame stays within the screen with ${name}`, () => {
+    const { frames } = captureFrames(() => {
+      const s = new Scroller({ lines });
+      s.open();
+      s.close();
+    });
+    const frame = frames.find((f) => f.includes('\x1b[H'));
+    const rows = frame.split('\r\n').filter(Boolean);
+    // ANSI.measure is display width: escape sequences count as zero cells.
+    const widths = rows.map((r) => ANSI.measure(r));
+    assert.ok(
+      rows.length <= (process.stdout.rows || 24),
+      `${rows.length} rows must not exceed the screen`
+    );
+    assert.ok(
+      Math.max(...widths) <= (process.stdout.columns || 80),
+      `widest row is ${Math.max(...widths)} cells`
+    );
+  });
+}
+
+test('scroller: wrapToRows hard-splits words longer than the width', () => {
+  const rows = Scroller.wrapToRows('x'.repeat(200), 20);
+  assert.ok(rows.length > 1, 'a too-long word is split, not emitted as one row');
+  for (const row of rows) {
+    assert.ok(ANSI.measure(row) <= 20, `row of ${ANSI.measure(row)} cells`);
+  }
+  // No content is lost across the split.
+  assert.equal(rows.join('').length, 200);
+});
+
+test('scroller: wrapping preserves every row of a short transcript', () => {
+  // Padding to full height must not swallow rows that fit.
+  const rows = Scroller.wrapToRows('a\nb\nc', 80);
+  assert.deepEqual(rows, ['a', 'b', 'c']);
+});
+
+test('scroller: scrolling one row moves one row, not a wrapped run', () => {
+  // Scrolling is done in physical rows now, so a step can't skip a block of
+  // rows that happened to belong to one wrapped logical line.
+  captureFrames(() => {
+    const s = new Scroller({ lines: Array.from({ length: 300 }, (_, i) => `line ${i}`) });
+    // liveFrames is the same array the helper writes into, so this can read
+    // frames mid-run (the returned binding is still in TDZ here).
+    const first = () => liveFrames.findLast((f) => f.includes('\x1b[H'))?.split('\r\n')[0] || '';
+    s.open();
+    assert.ok(first().includes('line 277'), 'opens at the bottom');
+    s.scrollBy(290);
+    assert.ok(first().includes('line 0'), 'reaches the top');
+    s.scrollBy(290);
+    assert.ok(first().includes('line 0'), 'stays clamped at the top');
+    s.scrollBy(-290);
+    assert.ok(first().includes('line 277'), 'clamps back at the bottom');
+    s.close();
+  });
+});
+
+test('scroller: SIGINT handler is installed while up and removed on close', () => {
+  captureFrames(() => {
+    const s = new Scroller({ lines: ['a'] });
+    s.open();
+    assert.ok(process.listenerCount('SIGINT') > 0, 'hook installed while in the alt buffer');
+    s.close();
+    assert.equal(process.listenerCount('SIGINT'), 0, 'hook removed on close');
+  });
+});
+
+/* Terminal's constructor touches the real TTY: it calls setRawMode(true)
+ * (which throws when stdin isn't a TTY, as under the test runner) and logs
+ * to stdout. Stub both for the duration of fn, and drop the stdin listeners
+ * it registers so they don't accumulate across tests.
+ *
+ * The resume()/pause() pair matters: merely attaching a 'data' listener (or
+ * setEncoding) makes the stdin handle active, so the event loop never drains
+ * and the process hangs after the tests finish — which under the test runner
+ * looks like an infinite spinner. resume+pause starts the flow and then
+ * releases it, leaving no active handle. */
+function withFakeTerminal(fn) {
+  const process = require('node:process');
+  const realRaw = process.stdin.setRawMode;
+  const realLog = console.log;
+  const data = process.listenerCount('data'), resize = process.listenerCount('resize');
+  process.stdin.setRawMode = () => {};
+  console.log = () => {};
+  try {
+    return fn();
+  } finally {
+    process.stdin.setRawMode = realRaw;
+    console.log = realLog;
+    // Trim back to the listeners that existed before, whatever it took.
+    for (const [ev, want] of [['data', data], ['resize', resize]]) {
+      const all = process.listeners(ev);
+      for (const l of all.slice(0, all.length - want)) process.removeListener(ev, l);
+    }
+    process.stdin.resume();
+    process.stdin.pause();
+  }
+}
+
+test('scroller: suspending the terminal stops its draws', () => {
+  // The main TUI must not paint into the alternate buffer while the scroller
+  // owns the screen, and must resume cleanly afterwards.
+  const Terminal = require('../src/lib/components/terminal.js');
+  withFakeTerminal(() => {
+    const t = new Terminal({ gap: 1 });
+    const resume = t.suspend();
+    assert.equal(t.suspended, true);
+    t.draw(); // must be a no-op, not throw or write
+    resume();
+    assert.equal(t.suspended, false);
+  });
+});
+
+test('scroller: suspend/resume hands focus back to its component', () => {
+  const Terminal = require('../src/lib/components/terminal.js');
+  withFakeTerminal(() => {
+    const t = new Terminal({ gap: 1 });
+    const fake = { key: () => {} };
+    t.giveFocus(fake);
+    const resume = t.suspend();
+    assert.equal(t.focused, null, 'focus is taken so the main TUI goes inert');
+    resume();
+    assert.equal(t.focused, fake, 'focus is restored on resume');
+  });
+});
+
+test('scroller: a second suspend is harmless and its resume is one-shot', () => {
+  const Terminal = require('../src/lib/components/terminal.js');
+  withFakeTerminal(() => {
+    const t = new Terminal({ gap: 1 });
+    const resume = t.suspend();
+    const second = t.suspend();
+    second();          // no-op: already suspended
+    assert.equal(t.suspended, true);
+    resume();
+    assert.equal(t.suspended, false);
+    resume();          // calling the same resume twice must not resurrect it
+    assert.equal(t.suspended, false);
+  });
+});
+
+/* The transcript walk and line mapping live in grouping.js as pure functions
+ * (walkTranscript / transcriptLines) — the same code Program's scroller and
+ * session-resume paths run — so they're tested here directly, against the
+ * real Scroller, without booting a Program. */
+const { transcriptLines, walkTranscript } = require('../src/lib/grouping.js');
+
+const SESSION_MESSAGES = [
+  { role: 'user', content: 'do the thing' },
+  { role: 'assistant', content: '', tool_calls: [
+    { id: 'c1', function: { name: 'Bash', arguments: '{}' } }
+  ] },
+  { role: 'tool', content: JSON.stringify([
+    { content: 'line one\nline two', tool_call_id: 'c1', tool_name: 'Bash' }
+  ]) },
+  { role: 'assistant', content: 'done' }
+];
+
+test('transcript: barrier mode renders every tool call with its result body', () => {
+  const text = transcriptLines({ messages: SESSION_MESSAGES }).join('\n');
+  assert.ok(text.includes('do the thing'), 'user turn is shown');
+  assert.ok(text.includes('Bash()'), 'the tool call renders at barrier verbosity');
+  assert.ok(text.includes('line one'), 'the result body is visible');
+  assert.ok(text.includes('done'), 'the closing message is shown');
+});
+
+test('transcript: hidden messages (todo snapshots) stay out of the transcript', () => {
+  const text = transcriptLines({ messages: [
+    { role: 'user', content: 'work' },
+    { role: 'user', content: '[todo snapshot]', hidden: true },
+    { role: 'assistant', content: 'ok' }
+  ] }).join('\n');
+  assert.ok(!text.includes('todo snapshot'), 'hidden messages are filtered');
+  assert.ok(text.includes('work') && text.includes('ok'));
+});
+
+test('transcript: a tool turn stored as result blocks alone still replays', () => {
+  // The regression the extraction is guarding: the old resume code skipped
+  // every role:'tool' message, so a turn whose calls were stored as result
+  // blocks alone replayed as nothing at all.
+  const text = transcriptLines({ messages: [
+    { role: 'user', content: 'search' },
+    { role: 'tool', content: JSON.stringify([
+      { content: 'result found', tool_call_id: 'c1', tool_name: 'Grep' }
+    ]) }
+  ] }).join('\n');
+  assert.ok(text.includes('result found'), 'result-only tool turns replay');
+});
+
+test('transcript: empty messages produce no lines (the UI shows its own fallback)', () => {
+  assert.deepEqual(transcriptLines({ messages: [] }), []);
+});
+
+test('scroller: opens with the transcript lines and closes back to the main buffer', () => {
+  const lines = transcriptLines({ messages: SESSION_MESSAGES });
+  const { frames } = captureFrames(() => {
+    const s = new Scroller({ lines });
+    s.open();
+    assert.equal(s.active, true);
+    const text = s.lines.join('\n');
+    assert.ok(text.includes('do the thing') && text.includes('Bash()'));
+    s.close();
+    assert.equal(s.active, false);
+  });
+  const all = frames.join('');
+  assert.ok(all.includes('\x1B[?1049l'), 'closing restores the main buffer');
+});
+
+test('scroller: reopening rebuilds lines from the live context', () => {
+  // The wiring guarantee: lines are rebuilt from the context on every open,
+  // so messages added since the last open show up.
+  const Session = require('../src/lib/session.js');
+  const session = new Session({ messages: [{ role: 'user', content: 'first' }] });
+  const context = session.context;
+  const open = () => new Scroller({
+    lines: transcriptLines({ messages: context.messages })
+  });
+  let s = open();
+  assert.ok(s.lines.join('\n').includes('first'));
+  // The agent adds a message while the scroller was up (or between turns);
+  // reopening must re-read the context, not show a stale buffer.
+  context.add({ role: 'user', content: 'second' });
+  s = open();
+  const text = s.lines.join('\n');
+  assert.ok(text.includes('first') && text.includes('second'),
+    'reopen picks up messages added since last open');
+});
+
+test('transcript: walkTranscript hands items to callbacks (the resume path)', () => {
+  const messages = [];
+  const items = [];
+  walkTranscript({
+    messages: SESSION_MESSAGES,
+    onMessage: (m) => messages.push(m),
+    onToolItem: (item) => items.push(item)
+  });
+  assert.ok(messages.some(m => m.role === 'user' && m.content.includes('do the thing')));
+  assert.ok(items.length > 0, 'tool items are handed to the callback');
+});
+
+test('scroller: key interceptor claims keys only while active', () => {
+  // Mirrors Program's interceptor: ^O toggles from either state, everything
+  // else belongs to the scroller only while it's up.
+  // Captured because the interceptor really does open the scroller, and the
+  // smcup/rmcup pair must never reach the test runner's own stdout.
+  const { frames } = captureFrames(() => {
+    const s = new Scroller({ lines: ['a', 'b'] });
+    const seen = [];
+    const interceptor = (k) => {
+      const active = s.active;
+      if (k === '\x0F') { if (active) s.close(); else s.open(); return true; }
+      if (!active) return false;
+      seen.push(k);
+      s.key(k);
+      return true;
+    };
+    assert.equal(interceptor('j'), false, 'unclaimed while closed, so typing still works');
+    assert.equal(interceptor('\x0F'), true, '^O opens');
+    assert.equal(s.active, true);
+    interceptor('j');
+    assert.deepEqual(seen, ['j'], 'keys route to the scroller while up');
+    assert.equal(interceptor('\x0F'), true, '^O closes');
+    assert.equal(s.active, false);
+    return { s, seen };
+  });
+  const all = frames.join('');
+  assert.ok(all.includes('\x1B[?1049l'), 'closing from the interceptor restores the buffer');
 });

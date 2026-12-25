@@ -63,6 +63,13 @@ const Commands = [
   },
   
   {
+    name: 'scroller',
+    silent: true,
+    hint: 'Open the full transcript scroller (all tool calls, most verbose)',
+    handler: async () => Events.emit('program:scroller')
+  },
+
+  {
     name: 'compact',
     hint: 'Compact the context window',
     handler: async (harness) => {
