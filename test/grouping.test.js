@@ -312,6 +312,26 @@ test('storedToolBlocks: only unwraps the stored batch shape', () => {
   assert.deepEqual(storedToolBlocks('["a","b"]'), [], 'scalar entries are not result blocks');
 });
 
+// Safety net: a group closed while a member is still pending would spin
+// forever, since no result event can reach a frozen group's pending member.
+test('closing a group clears pending members so no spinner is stranded', () => {
+  const { items } = groupToolCalls([
+    live('Read', 'c1', 'pending'),
+    { kind: 'break' },
+  ]);
+  assert.equal(items.length, 1);
+  assert.notEqual(items[0].state, 'pending', 'frozen group must not stay busy');
+
+  // Same via a barrier, which closes all groups before its own event lands.
+  const barrier = groupToolCalls([
+    live('Read', 'c1', 'pending'),
+    { name: 'Bash', callId: 'c2', state: 'pending', mode: 'barrier' },
+  ], { mode: 'adaptive', tools: { bash: { mode: 'barrier' } } });
+  for (const item of barrier.items) {
+    if (item.name === 'Read') assert.notEqual(item.state, 'pending');
+  }
+});
+
 test('break item closes open groups', () => {
   const { items } = groupToolCalls([
     live('Read', 'c1', 'done', 'a.js'),

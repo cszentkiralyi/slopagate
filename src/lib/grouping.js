@@ -279,10 +279,16 @@ function groupToolCalls(events, opts = {}) {
   // first-appearance order of every group ever opened
   const order = [];
 
+  // forceMode wins over everything, including an explicit per-tool mode:
+  // a caller that forces a mode means *all* groups render in it, so a stale
+  // per-tool setting must not win. (Per-tool modes still apply when no
+  // forceMode is given, and forceMode was previously only a fallback — so a
+  // tool with its own setting now differs under a forced mode.)
   const modeFor = (name) => {
+    if (forceMode) return forceMode;
     const key = String(name || '').toLowerCase();
     if (toolModes.has(key)) return toolModes.get(key);
-    return forceMode || defaultMode;
+    return defaultMode;
   };
 
   const openGroup = (name, mode, call) => {
@@ -308,7 +314,10 @@ function groupToolCalls(events, opts = {}) {
     return group;
   };
 
-  // Close every open group (barrier calls and break items both do this).
+  // Close every open group. Called by break items (user message, turn end,
+  // barrier reset) and by a barrier call opening a *new* group — but not by a
+  // barrier result settling an existing member (see the callId branch below),
+  // which is why the pending-safety loop here is not merely belt-and-braces.
   // Closed groups are frozen, not dropped: they stay rendered (a closed
   // group's history remains on screen) and new calls always open fresh
   // groups. `removed` reports which frozen groups are stale so callers
@@ -316,6 +325,13 @@ function groupToolCalls(events, opts = {}) {
   const closeAll = () => {
     for (const [key, group] of open) {
       if (group === countLine) continue;
+      // Safety net: a group that closes while a member is still pending would
+      // keep its spinner alive on screen forever (nothing will ever settle it —
+      // the result event finds no open group to land on). Freeze the member at
+      // its last seen state so the stretch stops rendering as busy.
+      for (const call of group.calls) {
+        if (call.state === 'pending') call.state = 'unknown';
+      }
       open.delete(key);
       frozen.set(key, group);
     }
@@ -381,6 +397,41 @@ function groupToolCalls(events, opts = {}) {
     const mode = modeFor(name);
     let target;
     if (mode === 'barrier') {
+      // A barrier call is one call per group, but a *call* still emits
+      // several events (spin updates, then the settled result) sharing a
+      // callId. Treating every event as a new call rendered each call twice
+      // and orphaned the first group's member: closeAll() runs before the
+      // result arrives, so the group holding the 'spin' member was frozen
+      // while the result opened a fresh group — leaving the frozen member
+      // un-settleable and its spinner running forever.
+      //
+      // So: settle onto the matching member of this call's own group first
+      // (open or frozen, since this call's group is normally closed by a
+      // later barrier's closeAll), and only open a new group for a callId
+      // we haven't seen.
+      if (entry.callId) {
+        let member = null;
+        for (const group of open.values()) {
+          const m = group.calls.findLast(c => c.callId === entry.callId);
+          if (m) { member = m; target = group; break; }
+        }
+        if (!member) {
+          for (const group of frozen.values()) {
+            const m = group.calls.findLast(c => c.callId === entry.callId);
+            if (m) { member = m; target = group; break; }
+          }
+        }
+        if (target) {
+          // Re-open the group if it was frozen: its result has landed, so it
+          // belongs in the live stretch, not in frozen history.
+          if (frozen.has(target.key)) {
+            frozen.delete(target.key);
+            open.set(target.key, target);
+          }
+          settle(target, entry);
+          return;
+        }
+      }
       closeAll();
       target = openGroup(name, mode, entry);
       settle(target, entry);
