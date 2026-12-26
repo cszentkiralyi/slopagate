@@ -165,6 +165,10 @@ class Agent {
     const reasoning_budget = this.config.get('reasoning_budget') || 2 ** 18;
     const tools = (this.tools || []).map(t => t.spec);
     
+    // Client-only messages (turn boundaries) exist for the UI and must never
+    // reach the endpoint: the payload is a whitelist of API fields, so an
+    // unknown role would go out as-is and the endpoint would reject it.
+    const toAgent = context.messages.filter(msg => !msg?.clientOnly);
     const API_MESSAGE_KEYS = new Set(['role', 'content', 'tool_calls', 'tool_name', 'reasoning_content', 'tool_call_id']);
     const filterMsg = (msg) => {
       const filtered = {};
@@ -181,7 +185,7 @@ class Agent {
       num_predict: num_predict,
       messages: [
         { role: 'system', content: context.system_prompt },
-        ...context.messages.map(filterMsg)
+        ...toAgent.map(filterMsg)
       ],
       tools: tools
     };

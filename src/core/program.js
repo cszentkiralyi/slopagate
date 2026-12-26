@@ -975,12 +975,14 @@ class Program {
     });
     Events.on('turn:user', (event) => {
       this.#startAfkTimer();
+      // The phrase is UI knowledge (the spinner's wording), so Program hands
+      // it to the Harness for storage rather than recomposing the line on
+      // replay; the formatting itself is shared (util.formatTurnEnd).
       if (this.#modelTurnSpinner && !event?.interrupted && this.#currentSpinnerPhrase) {
-        const elapsed = Date.now() - this.#turn_start;
-        const elapsedStr = formatMs(elapsed);
-        let msg = this.#currentSpinnerPhrase.past;
-        const timeStr = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-        this.interface.addMessage({ role: 'tool', content: ANSI.fg(`${msg} for ${elapsedStr} · ${timeStr}`, 248) });
+        const phrase = this.#currentSpinnerPhrase.past;
+        this.harness.setTurnPhrase(phrase);
+        const { msg, color } = formatTurnEnd({ ...event, phrase });
+        this.interface.addMessage({ role: 'tool', content: ANSI.fg(msg, color) });
         this.interface.statusline.hide(this.#modelTurnSpinner);
         this.#modelTurnSpinner = null;
         this.#currentSpinnerPhrase = null;

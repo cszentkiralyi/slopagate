@@ -14,7 +14,7 @@ const Skills = require('../lib/skills.js');
 const Config = require('../core/config.js');
 const Commands = require('./commands.js');
 
-const { Logger, formatMs, truncate } = require('../util.js');
+const { Logger, formatMs, formatTurnEnd, truncate } = require('../util.js');
 const { Hash } = require('../lib/hash.js');
 
 const ReadTool = require('../tools/read.js');
@@ -291,8 +291,8 @@ class Harness {
           Events.emit('model:content', { done: true, content: ANSI.fg(`Context at ${Math.round(saturation * 100)}% — run /compact or send a message to compact.`, 160) });
         },
         onTurnEnd: (aborted) => {
-          Events.emit('turn:user', aborted ? { interrupted: true } : {});
-          this.saveSession();
+          // Records the boundary, emits turn:user with its timing, saves.
+          this.endTurn({ interrupted: !!aborted });
         }
       },
       config: this.config,
@@ -556,6 +556,59 @@ class Harness {
   
   #userMessagesSinceRecap = 0;
 
+  /* Turn clock. The Harness owns the turn, so it owns how long one took — the
+   * number used to be derived in Program from a UI-only timestamp, which is
+   * why nothing outside the live TUI could ever show a turn boundary. Every
+   * turn end, aborted or not, is recorded here and persisted as a client-only
+   * message (see #endTurn). */
+  #turnStart = null;
+  #turnPhrase = null;
+
+  /* The past-tense activity line for the turn in flight ("Ran Bash"). Only
+   * the UI knows it, so Program hands it over before the turn ends and it
+   * rides along in the stored marker. */
+  setTurnPhrase(phrase) {
+    this.#turnPhrase = phrase;
+  }
+
+  /* Start (or move) the turn clock. Called both when the user submits and
+   * again when the agent actually starts, so the number measures the turn
+   * rather than the queue wait behind a slow fork or compaction. */
+  beginTurn(at = Date.now()) {
+    if (this.#turnStart == null) this.#turnStart = at;
+  }
+
+  /* Record the turn's end in the master context and report it.
+   *
+   * The stored message is client-only: it is never sent to the model (the
+   * agent drops clientOnly messages from the payload) and nothing reads it for
+   * correctness — sessions written before turn markers existed resume exactly
+   * as before, and no layer or summary depends on a boundary being present.
+   *
+   * `phrase` is supplied by the UI (Program knows the spinner's wording, the
+   * Harness does not) and stored alongside the timing so replay renders the
+   * same words the live line did. */
+  endTurn({ interrupted = false, phrase, start = null } = {}) {
+    // A caller with the agent's own clock (an aborted turn reports
+    // response.duration, which spans the agent's whole turn) can pass the
+    // start it measured from; otherwise use ours.
+    const from = start ?? this.#turnStart;
+    const elapsed = from == null ? 0 : Date.now() - from;
+    const at = Date.now();
+    const words = phrase ?? this.#turnPhrase;
+    this.#turnStart = null;
+    this.#turnPhrase = null;
+    const marker = {
+      role: 'turn_end',
+      clientOnly: true,
+      turnEnd: { elapsed, at, interrupted, phrase: words }
+    };
+    this.session.context.add(marker);
+    Events.emit('turn:user', { ...marker.turnEnd });
+    this.saveSession();
+    return marker.turnEnd;
+  }
+
   #updateToolStats(name, success) {
     let stat = this.#toolStats.get(name);
     if (!stat) {
@@ -803,6 +856,7 @@ class Harness {
 
     // Reset dedup tracking for new turn
     this.resetDedup();
+    this.beginTurn();
     //this.session.abort();
     this.#userMessagesSinceRecap++;
 
@@ -833,12 +887,18 @@ class Harness {
     });
 
     // Pass active context to Agent
+    // The agent starts the clock as the turn really begins; keep ours if the
+    // turn was already running (beginTurn only ever moves it forward).
+    this.beginTurn();
     let response = await this.agent.startTurn(event.message, turnController, ctx);
     this.#logTurnStats();
     if (response.aborted) {
-      const elapsed = formatMs(response.duration);
-      const timeStr = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-      Events.emit('model:content', { done: true, content: ANSI.fg(`Interrupted after ${elapsed} · ${timeStr}`, 160) });
+      // The agent's own duration spans the whole turn, so measure from the
+      // same origin rather than from the fork/compaction that delayed it.
+      const start = response.duration ? Date.now() - response.duration : null;
+      const turnEnd = this.endTurn({ interrupted: true, start });
+      const { msg, color } = formatTurnEnd(turnEnd);
+      Events.emit('model:content', { done: true, content: ANSI.fg(msg, color) });
       return;
     }
   }

@@ -158,6 +158,31 @@ const truncate = (s, max, suffix = '…') => {
   return s.substring(0, i) + ANSI_RESET + suffix;
 };
 
+/* The one place a turn's end line is written. The live TUI, the scroller and
+ * session resume must all show the same words and the same timestamp for the
+ * same turn, so they share this formatter and the stored record — recomposing
+ * the string per surface is how replayed lines drift out of sync with the ones
+ * that were on screen when the turn ended.
+ *
+ * Takes the *data*, never prose: { elapsed, at, interrupted, phrase }.
+ *   elapsed    ms the turn took
+ *   at         epoch ms the turn ended
+ *   interrupted true when the user aborted
+ *   phrase     past-tense activity for a normal turn ("Ran Bash"); ignored
+ *              when interrupted
+ */
+function formatTurnEnd({ elapsed, at, interrupted, phrase } = {}) {
+  const elapsedStr = formatMs(elapsed || 0);
+  const timeStr = at
+    ? new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : '';
+  const tail = timeStr ? ` · ${timeStr}` : '';
+  const msg = interrupted
+    ? `Interrupted after ${elapsedStr}${tail}`
+    : `${phrase || 'Worked'} for ${elapsedStr}${tail}`;
+  return { msg, color: interrupted ? 160 : 248 };
+}
+
 /* ANSI-aware body truncation: limits both line count and line width.
  * Returns text with at most `maxLines` lines, each no longer than `maxLineLen` visual chars.
  * Long lines are stripped of ANSI escapes, truncated, and appended with '…'.
@@ -182,4 +207,4 @@ function truncateBody(text, maxLines = 5, maxLineLen = 72) {
 // module) to avoid a circular require between context.js and the layer.
 const chatScoreCacheSymbol = Symbol.for('slopagate.chat_score.scores');
 
-module.exports = { ID, lerp, louse, Logger, formatMs, formatRelativeDate, formatDate, isRecent, truncate, truncateBody, formatBodyGlyph, chatScoreCacheSymbol };
+module.exports = { ID, lerp, louse, Logger, formatMs, formatRelativeDate, formatDate, isRecent, truncate, truncateBody, formatBodyGlyph, formatTurnEnd, chatScoreCacheSymbol };
