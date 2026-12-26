@@ -127,6 +127,59 @@ test('coalesce: all tools merge into one comma-separated line', () => {
   assert.equal(items[0].text, 'Read 2 files, ran 1 command');
 });
 
+// The reported bug: a call emits a spin event and then its settled result,
+// both under one callId. Both modes pushed every event as a new member, and
+// renderCountText counts one per member — so one read counted as two once its
+// result arrived. The tests above only ever fed a single settled event, which
+// is why they missed it.
+test('coalesce: a spin then result for one callId still counts as one call', () => {
+  const { items } = groupToolCalls([
+    live('Read', 'c1', 'spin', 'a.js'),
+    live('Read', 'c1', 'done', 'a.js'),
+  ], { mode: 'coalesce' });
+  assert.equal(items[0].text, 'Read 1 file');
+});
+
+test('summary: a spin then result for one callId still counts as one call', () => {
+  const { items } = groupToolCalls([
+    live('Read', 'c1', 'spin', 'a.js'),
+    live('Read', 'c1', 'done', 'a.js'),
+  ], { mode: 'summary' });
+  assert.equal(items[0].text, 'Read 1 file');
+});
+
+test('coalesce: distinct calls sharing no id still each count', () => {
+  const { items } = groupToolCalls([
+    live('Read', 'c1', 'spin', 'a.js'),
+    live('Read', 'c1', 'done', 'a.js'),
+    live('Read', 'c2', 'done', 'b.js'),
+  ], { mode: 'coalesce' });
+  assert.equal(items[0].text, 'Read 2 files');
+});
+
+// Re-feeding the whole stretch is how the live path renders: every event
+// re-runs grouping from scratch, so the count must be stable across renders
+// rather than drifting upward as results land.
+test('coalesce: count is stable as the stretch is re-fed event by event', () => {
+  const events = [
+    live('Read', 'c1', 'spin', 'a.js'),
+    live('Read', 'c1', 'done', 'a.js'),
+    live('Bash', 'c2', 'spin', 'ls'),
+    live('Bash', 'c2', 'done', 'ls out'),
+  ];
+  const seen = [];
+  for (let n = 1; n <= events.length; n++) {
+    const { items } = groupToolCalls(events.slice(0, n), { mode: 'coalesce' });
+    seen.push(items[0]?.text);
+  }
+  assert.deepEqual(seen, [
+    'Read 1 file',
+    'Read 1 file',        // result settles its member, not a second call
+    'Read 1 file, ran 1 command',
+    'Read 1 file, ran 1 command',
+  ]);
+});
+
 test('summary: per-tool counts stay separate', () => {
   const { items } = groupToolCalls([
     live('Read', 'c1', 'done', 'a.js'),

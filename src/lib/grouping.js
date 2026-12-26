@@ -446,7 +446,6 @@ function groupToolCalls(events, opts = {}) {
           open.set(countLine.key, countLine);
         }
         target = open.get(countLine.key);
-        target.calls.push(entry);
       } else {
         // Summary: per-tool counts stay separate, one group per tool.
         target = null;
@@ -456,11 +455,18 @@ function groupToolCalls(events, opts = {}) {
             break;
           }
         }
-        // openGroup already seeds the new group with `entry`; only push when
-        // joining an existing group, or every fresh group double-counts.
-        if (target) target.calls.push(entry);
-        else target = openGroup(name, mode, entry);
+        if (!target) target = openGroup(name, mode, entry);
       }
+      // One member per *call*, never per event: a call emits several events
+      // (spin updates, then the settled result) sharing one callId, and
+      // renderCountText counts one per member. Pushing every event made a
+      // single read count as two — "Read 1 file", then "Read 2 files" when
+      // its result landed.
+      if (entry.callId && target.calls.some(c => c.callId === entry.callId)) {
+        settle(target, entry);
+        return;
+      }
+      target.calls.push(entry);
       settle(target, entry);
       return;
     }
