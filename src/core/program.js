@@ -194,6 +194,11 @@ class Program {
   #liveToolEvents = [];
   #toolGroups = new Map();
   #currentSpinnerPhrase = null;
+  // Turn the live tool stretch belongs to. A tool event carries the id it was
+  // sent in; an event from an older turn is dropped instead of opening a group
+  // that can never settle (a late result would otherwise resurrect a spinner
+  // for a turn that is already over).
+  #liveGroupId = 0;
 
   /**
    * Append one item produced by groupToolCalls to the interface and record
@@ -425,6 +430,10 @@ class Program {
   // Clear the live stretch. Existing messages stay on screen (history);
   // subsequent tool calls start a fresh stretch of groups.
   #resetToolGroups() {
+    // Follow the harness's turn counter: events still tagged with the previous
+    // turn are stale and are dropped at the event handler, so a straggling
+    // result can never re-open a group on screen.
+    this.#liveGroupId = this.harness?.turnId ?? this.#liveGroupId;
     this.#liveToolEvents = [];
     this.#toolGroups.clear();
   }
@@ -1015,6 +1024,9 @@ class Program {
         this.interface.addMessage({ role: 'tool', content: event.content });
         return;
       }
+      // Stale turn: its groups are already cleared, so drop the event rather
+      // than start a group no later event will settle.
+      if (event.turnId != null && event.turnId !== this.#liveGroupId) return;
       this.#liveToolEvents.push(event);
       this.#renderToolGroups();
     });

@@ -107,6 +107,41 @@ test('every surface that formats a turn end imports the formatter', () => {
   }
 });
 
+test('a tool that finishes after its turn is tagged with the turn it ran in', async () => {
+  // The live stretch is retired at the boundary. A result that lands later
+  // would otherwise open a group in the *next* turn and spin forever, so every
+  // display message carries the turn it was sent in and the UI can drop it.
+  const Events = require('../src/events.js');
+  const Toolbox = require('../src/lib/toolbox.js');
+  const { h, messages } = boundaryHarness();
+  // A tool that reports progress, then outlives the turn that called it.
+  const tb = new Toolbox(h, [{
+    name: 'Slow', nounSingular: 'x', nounPlural: 'xs',
+    run: async (args, { message }) => {
+      message({ state: 'spin', summary: 'started' });
+      await new Promise((r) => setTimeout(r, 60));
+      message({ state: 'done', summary: 'finished' });
+      return 'ok';
+    }
+  }]);
+
+  h.beginTurn();
+  const seen = [];
+  const listener = (e) => seen.push(e);
+  Events.on('tool:message', listener);
+  Events.emit('tool:call', { id: 'c1', name: 'Slow', args: {} });
+  await new Promise((r) => setTimeout(r, 20));
+  h.endTurn();
+  await new Promise((r) => setTimeout(r, 120));
+  Events.off('tool:message', listener);
+
+  const late = seen.at(-1);
+  assert.ok(late && late.state === 'done', 'the late result was still emitted');
+  assert.equal(late.turnId, 1, 'tagged with the turn that called it');
+  assert.notEqual(late.turnId, h.turnId, 'and with no turn still in flight');
+  assert.equal(messages[0].role, 'turn_end');
+});
+
 test('the agent never sends a client-only message to the endpoint', () => {
   // Tripwire for the whitelist in sendToEndpoint: an unknown role would go out
   // verbatim (the filter keeps only API field names) and the endpoint would
