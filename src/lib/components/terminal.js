@@ -105,11 +105,23 @@ class Terminal extends Container {
         
     let prev = this._lines;
     let { lines, dirty, skip } = this.render(width);
-    
+
     if (this.#first_draw) {
       this.#first_draw = false;
       //this.log('Term: first draw');
-      fs.writeSync(process.stdout.fd, lines.join('\n'));
+      // Full frames are written with eraseDown from the current cursor row,
+      // then every line (no trailing newline — a trailing '\n' would advance
+      // the cursor to a phantom row that eraseDown then paints over,
+      // eating a line on the next render). The diff path, by contrast,
+      // always ends its frame with '\n'. For the next diff's
+      // cursorUp(clearHeight) to travel the right distance, the cursor must
+      // end up one row below the last drawn line either way — so after a
+      // newline-less full frame, step the cursor up one row. Without this,
+      // the first incremental draw after a resume (suspend forces
+      // #first_draw) over-travels by one: the bottom row survives as stale
+      // HUD and a middle row is skipped.
+      fs.writeSync(process.stdout.fd, ANSI.eraseDown() + lines.join('\n'));
+      if (lines.length) fs.writeSync(process.stdout.fd, ANSI.cursorUp(1));
       this._lines = lines;
       return;
     }
