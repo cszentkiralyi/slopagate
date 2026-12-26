@@ -329,16 +329,45 @@ class Program {
   }
 
   /* Flatten the whole session into display lines at barrier verbosity.
-   * Shared implementation in grouping.js (transcriptLines), so the scroller's
-   * content is covered by the same pure function the tests exercise. */
+   *
+   * Rendered through the real TUI components rather than a hand-built string
+   * list: Interface.renderTranscriptLines builds an off-screen Container with
+   * the same props as the live chat history and feeds it through the same
+   * role->component mapping, so gaps, the model indent, the user band and the
+   * tool state glyphs all match the live TUI exactly. The old
+   * grouping.js#transcriptLines built a flat string[] and lost all of them. */
   #buildTranscriptLines(messages) {
-    return transcriptLines({
+    return this.interface.renderTranscriptLines(this.#transcriptItems(messages));
+  }
+
+  /* Convert stored messages into the flat { role, content, subject, body,
+   * state } display records the renderer consumes: user turns get the prompt
+   * glyph, model text goes through markdown, and tool stretches become one
+   * record per grouped item at forced 'barrier' verbosity. */
+  #transcriptItems(messages) {
+    const items = [];
+    const prompt = this.input_modes.find(m => m.name === 'normal')?.prompt || Interface.CLI_PROMPT;
+    walkTranscript({
       messages,
       mode: 'barrier',
-      prompt: this.input_modes.find(m => m.name === 'normal')?.prompt || Interface.CLI_PROMPT,
+      prompt,
       renderMd: (text) => this.md.toAnsi(text),
-      toolbox: this.harness.toolbox
+      toolbox: this.harness.toolbox,
+      onMessage: (m) => items.push({ role: m.role, content: m.content }),
+      onToolItem: (item) => {
+        if (item.kind === 'count' || (!item.subject && !item.body)) {
+          items.push({ role: 'tool', content: ANSI.fg(item.text, 248) });
+          return;
+        }
+        items.push({
+          role: 'tool',
+          subject: item.subject,
+          ...(item.body && { body: item.body }),
+          ...(item.state && { state: item.state })
+        });
+      }
     });
+    return items;
   }
 
   // Noun pairs for the registered tools, keyed by tool name. Nouns are never

@@ -170,44 +170,39 @@ class Interface {
     return true;
   }
 
-  addMessage({ role, content, id, state, subject, body }) {
-    let textProps;
-    
+  /* Build the component for one message, per role. Pure: it does not append,
+     draw, or track focus. Shared by addMessage (live) and
+     renderTranscriptLines (off-screen, for the scroller) so a role's styling
+     exists in exactly one place — duplicating it is what let the scroller
+     drift out of sync with the live TUI. */
+  #buildMessageComponent({ role, content, id, state, subject, body }) {
     if (role === 'user') {
-      textProps = {
+      return new TUI.Text({
         id, role, content,
         forceAlign: Interface.CLI_PROMPT,
         bg: 237
-      };
-    } else if (role === 'model') {
-      textProps = {
+      });
+    }
+    if (role === 'model') {
+      return new TUI.Text({
         id, role, content,
         align: true,
         padding: { left: 2 }
-      };
-    } else if (role === 'tool') {
-      let inst = new TUI.StructuredMessage({
-        subject: subject || content,
-        body
       });
-      this.#chat_history.appendChild(inst);
+    }
+    if (role === 'tool') {
+      const inst = new TUI.StructuredMessage({ subject: subject || content, body });
       inst.state = state || 'static';
-      //Logger.log(`[interface] tool message: state=${state}, subject=${subject}, content=${content}`);
-      this.draw();
       return inst;
-    } else if (role === 'startup') {
-      textProps = {
-        id, role, content,
-        fg: 'gray'
-      };
-    } else if (role === 'recap') {
-      textProps = {
-        id, role, content,
-        fg: 242,
-        padding: { left: 2 }
-      };
-    } else if (role === 'shell') {
-      let inst = new TUI.StructuredMessage({
+    }
+    if (role === 'startup') {
+      return new TUI.Text({ id, role, content, fg: 'gray' });
+    }
+    if (role === 'recap') {
+      return new TUI.Text({ id, role, content, fg: 242, padding: { left: 2 } });
+    }
+    if (role === 'shell') {
+      const inst = new TUI.StructuredMessage({
         subject,
         body,
         icon: '!',
@@ -216,34 +211,35 @@ class Interface {
       });
       inst.subjectText.fg = 117;
       inst.bodyText.fg = 250;
-      this.#chat_history.appendChild(inst);
       inst.state = state || 'spin';
-      this.draw();
       return inst;
-    } else if (role === 'command') {
-      let subjectStr = subject || content;
-      let inst = new TUI.StructuredMessage({
+    }
+    if (role === 'command') {
+      const subjectStr = subject || content;
+      const inst = new TUI.StructuredMessage({
         subject: ANSI.bg(ANSI.fg(subjectStr, 232), 214),
         body
       });
-      this.#chat_history.appendChild(inst);
       inst.state = state || 'static';
-      this.draw();
       return inst;
-    } else if (role === 'system') {
-      textProps = { id, role, content };
     }
-    
-    if (textProps) {
-      let inst = new TUI.Text(textProps),
-          target = role === 'startup' ? this.#startup_messages : this.#chat_history;
-      target.appendChild(inst);
-      if (role === 'user') {
-        this.#lastUserMessage = inst;
-      }
-      // TODO: may be wrong for us to trigger this?
-      this.draw();
+    if (role === 'system') {
+      return new TUI.Text({ id, role, content });
     }
+    return null; // unknown role: nothing to render
+  }
+
+  addMessage({ role, content, id, state, subject, body }) {
+    const inst = this.#buildMessageComponent({ role, content, id, state, subject, body });
+    if (!inst) return;
+
+    const target = role === 'startup' ? this.#startup_messages : this.#chat_history;
+    target.appendChild(inst);
+    if (role === 'user') {
+      this.#lastUserMessage = inst;
+    }
+    // TODO: may be wrong for us to trigger this?
+    this.draw();
   }
   
   getInputHint(value) {
@@ -380,6 +376,46 @@ class Interface {
     return run;
   }
   
+  /* Render a stored transcript off-screen and return it as display lines.
+
+     This is the transcript scroller's buffer, and it deliberately does NOT
+     reimplement the layout: it builds a real Container with the same props as
+     #chat_history, feeds it through the same addMessage the live path uses, and
+     takes the .lines the Container produced. Gaps, the model's left indent, the
+     user band, and tool state glyphs therefore come from the same code that
+     draws the live TUI, so the scroller cannot drift out of sync with it —
+     which is exactly what happened when transcriptLines built a flat string[]
+     by hand (no gap lines, no model indent, no ◆/! glyphs).
+
+     Width is taken from the terminal, matching what the live path draws at, so
+     wrapping matches too. Nothing is appended to #chat_history and nothing is
+     drawn: this tree is thrown away after render(). */
+  renderTranscriptLines(messages, { roleFor = null } = {}) {
+    const width = Math.max((this.#terminal?.columns || process.stdout.columns || 80) - 1, 20);
+    const container = new TUI.Container({
+      name: 'Container.transcript',
+      gap: 1,
+      padding: { right: 1 }
+    });
+    // Reuse the live role mapping. Callers can override how a stored role
+    // maps to a display role (e.g. the resume path) without duplicating the
+    // per-role styling here.
+    const displayRole = roleFor || ((role) => role);
+    for (const msg of messages) {
+      const role = displayRole(msg.role, msg);
+      if (!role) continue; // caller filtered (hidden/system-reminder)
+      const inst = this.#buildMessageComponent({
+        role,
+        content: msg.content,
+        subject: msg.subject,
+        body: msg.body,
+        state: msg.state
+      });
+      if (inst) container.appendChild(inst);
+    }
+    return container.render(width).lines;
+  }
+
   #runPicker(message, choices) {
     const picker = new TUI.Picker({ message, choices, inactiveSymbol: ' ' });
     const prevFocus = this.#terminal.focused;

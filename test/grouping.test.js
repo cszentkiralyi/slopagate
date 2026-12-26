@@ -437,8 +437,8 @@ test('scroller: scrolling up reveals older lines and clamps at both ends', () =>
   assert.ok(frames.join('').includes('line 0'));
 });
 
-test('scroller: ^O and Esc both close it, and onExit fires once', () => {
-  for (const chord of ['\x0F', '\x1B']) {
+test('scroller: ^O, Esc and q/Q all close it, and onExit fires once', () => {
+  for (const chord of ['\x0F', '\x1B', 'q', 'Q']) {
     let exits = 0;
     const { frames } = captureFrames(() => {
       const s = new Scroller({ lines: ['a', 'b'], onExit: () => exits++ });
@@ -449,6 +449,35 @@ test('scroller: ^O and Esc both close it, and onExit fires once', () => {
     assert.equal(exits, 1, `${JSON.stringify(chord)} fires onExit once`);
     assert.ok(frames.join('').includes('\x1B[?1049l'));
   }
+});
+
+/* ^F/^B are emacs screenfuls. Assert the direction from the rows actually
+ * drawn: forward must land on newer lines than it started, back on older. */
+test('scroller: ^F moves a screen forward and ^B back', () => {
+  const many = Array.from({ length: 200 }, (_, i) => `line ${i}`);
+  const lastRow = (chords) => {
+    const cap = captureFrames(() => {
+      const s = new Scroller({ lines: many });
+      s.open();
+      for (const c of chords) s.key(c);
+      s.close();
+    });
+    const frame = cap.frames.filter((f) => f.includes('\x1b[H')).pop();
+    const rows = frame.split('\r\n').map((r) => r.replace('\x1b[K', '')).filter(Boolean);
+    return rows[rows.length - 2];
+  };
+  const start = lastRow([]);
+  assert.ok(start.includes('line 199'), `opens at newest, saw ${start}`);
+  // ^F from the bottom clamps (already newest); from partway back it advances.
+  const back = lastRow(['\x02', '\x02']);
+  assert.notEqual(back, start, '^B left the newest row behind');
+  // One screen forward undoes exactly one screen back. Not a return to line
+  // 199: 200 logical lines fill more than the body height, so two ^B's don't
+  // reach the top and ^F lands where the first ^B left off.
+  const oneBack = lastRow(['\x02']);
+  assert.notEqual(oneBack, start, 'one ^B moved a screen');
+  assert.equal(lastRow(['\x02', '\x06']), start,
+    '^F after ^B round-trips to the original window');
 });
 
 test('scroller: vi and arrow chords scroll', () => {
@@ -464,6 +493,97 @@ test('scroller: vi and arrow chords scroll', () => {
   });
   // Four scroll chords should each have produced a redraw frame.
   assert.ok(frames.length >= 4, `expected several redraws, got ${frames.length}`);
+});
+
+/* The frame-count check above passes even with j/k swapped, so assert the
+ * direction from the rows each frame actually draws. The window is anchored at
+ * the newest row, so `k` shifts it toward older lines (the topmost row moves
+ * up) and `j` shifts it back — measured off the rendered text, not the status
+ * bar, since the bottom row is pinned either way. */
+test('scroller: j moves toward the newest line, k toward the oldest', () => {
+  const many = Array.from({ length: 100 }, (_, i) => `line ${i}`);
+  const bodyHeight = Math.max(process.stdout.rows || 24, 2) - 1;
+
+  /* Topmost body row drawn in the last frame. */
+  const topRow = (chords) => {
+    const cap = captureFrames(() => {
+      const s = new Scroller({ lines: many });
+      s.open();
+      for (const c of chords) s.key(c);
+      s.close();
+    });
+    const frame = cap.frames.filter((f) => f.includes('\x1b[H')).pop();
+    const rows = frame.split('\r\n').map((r) => r.replace('\x1b[K', '')).filter(Boolean);
+    return rows[0];
+  };
+
+  const atBottom = topRow([]);
+  assert.ok(atBottom.includes(`line ${many.length - bodyHeight}`),
+    `opens showing the oldest visible row, got ${atBottom}`);
+  assert.ok(many.length > bodyHeight, 'transcript must be taller than the screen');
+
+  const afterK = topRow(['k']);
+  assert.ok(afterK !== atBottom, 'k must move the view');
+  assert.ok(Number(afterK.match(/line (\d+)/)[1]) < Number(atBottom.match(/line (\d+)/)[1]),
+    `k should scroll toward older lines, got ${afterK} from ${atBottom}`);
+  assert.equal(topRow(['k', 'j']), atBottom, 'j walks back to where it started');
+  assert.equal(topRow(['k', 'k', 'j', 'j']), atBottom, 'and stays clamped at the newest row');
+});
+
+/* The window is end-anchored: it ends at the newest row and `k` moves its
+ * start toward older rows, so the newest row leaves the frame as soon as you
+ * scroll. The guarantee is the reverse of "pinned" — scrolling up reveals
+ * older rows, and `j`/down walks the window back so the newest row returns. */
+test('scroller: the end-anchored window shifts one row per k and j restores it', () => {
+  const many = Array.from({ length: 100 }, (_, i) => `line ${i}`);
+  const newest = `line ${many.length - 1}`;
+  const height = Math.max(process.stdout.rows || 24, 2);
+  const bodyHeight = height - 1;
+
+  const frameRows = (chords) => {
+    const cap = captureFrames(() => {
+      const s = new Scroller({ lines: many });
+      s.open();
+      for (const c of chords) s.key(c);
+      s.close();
+    });
+    const frame = cap.frames.filter((f) => f.includes('\x1b[H')).pop();
+    return frame.split('\r\n').map((r) => r.replace('\x1b[K', ''));
+  };
+
+  const bodyOf = (rows) => rows.slice(0, bodyHeight);
+
+  // Opens pinned to the newest row: last body row is the newest.
+  assert.ok(bodyOf(frameRows([]))[bodyHeight - 1].includes(newest),
+    'starts pinned to the newest row');
+
+  // One k shifts the window exactly one row: the newest row is replaced by
+  // the row that was one above it at the bottom... i.e. the window ends one
+  // row earlier.
+  const afterOne = bodyOf(frameRows(['k']));
+  assert.ok(!afterOne[bodyHeight - 1].includes(newest),
+    'k shifts the window off the newest row');
+  assert.ok(afterOne[bodyHeight - 1].includes(`line ${many.length - 2}`),
+    'the window end moved up exactly one row');
+
+  // k j returns to the start.
+  const back = bodyOf(frameRows(['k', 'j']));
+  assert.ok(back[bodyHeight - 1].includes(newest),
+    'j walks the window back to the newest row');
+});
+
+/* Terminal hides the cursor once, in its constructor; the alt-buffer
+ * teardown has to re-assert that or a block cursor is stranded on the main
+ * TUI's status line after leaving the scroller. */
+test('scroller: closing re-hides the cursor', () => {
+  const { frames } = captureFrames(() => {
+    const s = new Scroller({ lines: ['a', 'b'] });
+    s.open();
+    s.close();
+  });
+  const all = frames.join('');
+  assert.ok(all.includes('\x1B[?25l'), 'should hide the cursor');
+  assert.ok(!all.includes('\x1B[?25h'), 'leaving the scroller must not show the cursor');
 });
 
 test('scroller: setLines clamps the window when the transcript shrinks', () => {
