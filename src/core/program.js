@@ -194,11 +194,13 @@ class Program {
   #liveToolEvents = [];
   #toolGroups = new Map();
   #currentSpinnerPhrase = null;
-  // Turn the live tool stretch belongs to. A tool event carries the id it was
-  // sent in; an event from an older turn is dropped instead of opening a group
-  // that can never settle (a late result would otherwise resurrect a spinner
-  // for a turn that is already over).
-  #liveGroupId = 0;
+  // The last turn whose tool stretch was retired. A tool event tagged with
+  // that id belongs to a finished turn and is dropped instead of opening a
+  // group that can never settle (a late result would otherwise resurrect a
+  // spinner for a turn that is already over). Compared against the retired
+  // turn, not the current one: Program does not run the turn clock, so a
+  // stored id cannot be trusted to match what is on screen yet.
+  #retiredTurnId = null;
 
   /**
    * Append one item produced by groupToolCalls to the interface and record
@@ -430,10 +432,8 @@ class Program {
   // Clear the live stretch. Existing messages stay on screen (history);
   // subsequent tool calls start a fresh stretch of groups.
   #resetToolGroups() {
-    // Follow the harness's turn counter: events still tagged with the previous
-    // turn are stale and are dropped at the event handler, so a straggling
-    // result can never re-open a group on screen.
-    this.#liveGroupId = this.harness?.turnId ?? this.#liveGroupId;
+    // Mark the turn being retired so its stragglers are recognised below.
+    if (this.harness?.turnId != null) this.#retiredTurnId = this.harness.turnId;
     this.#liveToolEvents = [];
     this.#toolGroups.clear();
   }
@@ -1026,7 +1026,7 @@ class Program {
       }
       // Stale turn: its groups are already cleared, so drop the event rather
       // than start a group no later event will settle.
-      if (event.turnId != null && event.turnId !== this.#liveGroupId) return;
+      if (event.turnId != null && event.turnId === this.#retiredTurnId) return;
       this.#liveToolEvents.push(event);
       this.#renderToolGroups();
     });
