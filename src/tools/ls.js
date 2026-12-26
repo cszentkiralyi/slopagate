@@ -34,6 +34,13 @@ class LsTool extends Tool {
     return [pattern];
   }
 
+  /* Replay-side twin of handler()'s summary. */
+  replaySummary(args = {}) {
+    let pattern = args.glob || '.';
+    pattern = pattern.replace(/\/\/+/g, '/').replace(/\/$/, '').replace(/^\.\//, '');
+    return this.simplifyPath(pattern || '.');
+  }
+
   async handler(args, tool) {
     let { glob: pattern } = args;
     

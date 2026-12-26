@@ -925,6 +925,11 @@ test('scroller: a second suspend is harmless and its resume is one-shot', () => 
  * real Scroller, without booting a Program. */
 const { transcriptLines, walkTranscript } = require('../src/lib/grouping.js');
 
+/* Replayed subjects need a toolbox: tool nouns and summaries are never
+ * persisted (the summary is built inside handler() and goes out over the event
+ * bus), so both are re-supplied from the live Tool instances. */
+const replayToolbox = (tools = {}) => ({ get: (name) => tools[name] });
+
 const SESSION_MESSAGES = [
   { role: 'user', content: 'do the thing' },
   { role: 'assistant', content: '', tool_calls: [
@@ -952,6 +957,81 @@ test('transcript: hidden messages (todo snapshots) stay out of the transcript', 
   ] }).join('\n');
   assert.ok(!text.includes('todo snapshot'), 'hidden messages are filtered');
   assert.ok(text.includes('work') && text.includes('ok'));
+});
+
+test('transcript: every tool call replays with a subject built from its arguments', () => {
+  // The regression: nothing persists the summary a live handler emits, and the
+  // walk dropped the assistant's arguments too, so *every* tool rendered as
+  // `Name()` in the scroller and on resume — not any one tool in particular.
+  const stub = { replaySummary: (args) => Object.values(args)[0] || '' };
+  const toolbox = replayToolbox({
+    Read: stub, Grep: stub, Edit: stub, LS: stub, Memory: stub, ActivateSkill: stub
+  });
+  const text = transcriptLines({
+    toolbox,
+    messages: [
+      { role: 'user', content: 'look around' },
+      { role: 'assistant', content: '', tool_calls: [
+        { id: 'r1', function: { name: 'Read', arguments: '{"file_path":"src/core/grouping.js"}' } },
+        { id: 'g1', function: { name: 'Grep', arguments: JSON.stringify({ pattern: 'walkTranscript', path: 'src' }) } },
+        { id: 'l1', function: { name: 'LS', arguments: { pattern: 'src/core' } } }
+      ] },
+      { role: 'tool', content: JSON.stringify([
+        { content: 'body', tool_call_id: 'r1', tool_name: 'Read' },
+        { content: 'body', tool_call_id: 'g1', tool_name: 'Grep' },
+        { content: 'body', tool_call_id: 'l1', tool_name: 'LS' }
+      ]) }
+    ]
+  }).join('\n');
+  assert.ok(text.includes('Read(src/core/grouping.js)'), `got:\n${text}`);
+  assert.ok(text.includes('Grep(walkTranscript)'), 'pattern is the subject');
+  assert.ok(text.includes('LS(src/core)'));
+  assert.ok(!/Read\(\)|Grep\(\)|LS\(\)/.test(text), `no empty subjects:\n${text}`);
+});
+
+test('transcript: real tools replay the subject their live handler would have shown', () => {
+  // Guards the per-tool replaySummary overrides against drifting from the
+  // handlers they mirror (Read's line range, Grep's "pattern in path", ...).
+  const tools = ['bash', 'read', 'grep', 'ls', 'edit', 'memory', 'activate-skill']
+    .map(f => new (require('../src/tools/' + f + '.js'))());
+  const byName = new Map(tools.map(t => [t.name, t]));
+  const calls = [
+    ['Bash', { command: 'cat some_file' }, 'Bash(cat some_file)'],
+    ['Read', { file_path: 'src/x.js', start_line: '3', end_line: '9' }, 'Read(src/x.js:3-9)'],
+    // Tools render under their class-declared name, which differs from the id
+    // the model calls them by (grep -> Search, ls -> Glob).
+    ['Search', { pattern: 'foo', path: 'src/core' }, 'Search(foo in src/core)'],
+    ['Glob', { glob: 'src/core' }, 'Glob(src/core)'],
+    ['Memory', { action: 'read' }, 'Memory(read)'],
+    ['ActivateSkill', { name: 'plan' }, 'ActivateSkill(plan)']
+  ];
+  const lines = transcriptLines({
+    toolbox: { get: (n) => byName.get(n) },
+    messages: [
+      { role: 'assistant', content: '', tool_calls: calls.map(([n, a], i) => ({
+        id: String(i), function: { name: n, arguments: JSON.stringify(a) } })) },
+      { role: 'tool', content: JSON.stringify(calls.map(([n], i) => ({
+        content: 'body', tool_call_id: String(i), tool_name: n }))) }
+    ]
+  });
+  const text = lines.join('\n');
+  for (const [, , subject] of calls) {
+    assert.ok(text.includes(subject), `missing "${subject}" in:\n${text}`);
+  }
+});
+
+test('transcript: a result-only turn still renders when arguments were never seen', () => {
+  // Degraded storage (result blocks with no matching tool_calls): must not
+  // throw, must not invent a subject out of the result body.
+  const text = transcriptLines({
+    toolbox: replayToolbox({ Grep: { replaySummary: () => '' } }),
+    messages: [
+      { role: 'tool', content: JSON.stringify([
+        { content: 'result found', tool_call_id: 'c1', tool_name: 'Grep' }
+      ]) }
+    ]
+  }).join('\n');
+  assert.ok(text.includes('result found'));
 });
 
 test('transcript: a tool turn stored as result blocks alone still replays', () => {

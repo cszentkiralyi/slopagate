@@ -34,6 +34,11 @@ class ActivateSkillTool extends Tool {
     return null;
   }
 
+  /* Replay-side twin of handler()'s summary: the skill name. */
+  replaySummary(args = {}) {
+    return args.name || '';
+  }
+
   async handler(args, tool) {
     if (!args.name) {
       return 'Error: Missing name argument';

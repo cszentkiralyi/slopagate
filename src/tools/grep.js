@@ -37,6 +37,12 @@ class GrepTool extends Tool {
     ];
   }
 
+  /* Replay-side twin of handler()'s summary: "pattern in path". */
+  replaySummary(args = {}) {
+    const { path, pattern } = args;
+    return `${truncate(pattern || '', 50)} in ${this.simplifyPath(path || '.')}`;
+  }
+
   async handler(args, tool) {
     let { path, pattern } = args;
 

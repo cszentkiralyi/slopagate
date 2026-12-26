@@ -364,7 +364,11 @@ function groupToolCalls(events, opts = {}) {
     const target = findSettleTarget(group, entry);
     if (!target) return;
     Object.assign(target, { state: entry.state });
-    if (entry.summary !== undefined) target.summary = entry.summary;
+    // Only adopt a summary the event actually carries. A replayed stretch
+    // derives its subject from the call's arguments (withNouns), but the
+    // stored result that settles it has no summary field at all — assigning
+    // `undefined` here wiped the derived one and rendered `Bash()`.
+    if (entry.summary) target.summary = entry.summary;
     if (entry.body !== undefined) target.body = entry.body;
     // Noun metadata may arrive only on the settled event (pending calls carry
     // just name + callId), so adopt it when present. Adopt onto the group too:
@@ -575,11 +579,16 @@ function groupToolCalls(events, opts = {}) {
         });
       } else {
         for (const block of blocks) {
+          // The envelope carries no summary, and neither do the persisted
+          // blocks — reading raw.summary here always yielded undefined, so
+          // replayed subjects came out as `Bash()`.
+          const args = parseToolArgs(block.arguments ?? block.args ?? raw.arguments);
           feed({
             name: block.tool_name || raw.tool_name || null,
             callId: block.tool_call_id ?? raw.tool_call_id,
             state: raw.state || 'done',
             summary: raw.summary,
+            args,
             body: block.content,
             nounSingular: raw.nounSingular,
             nounPlural: raw.nounPlural
@@ -687,7 +696,12 @@ function walkTranscript({
   // instances — the same thing the live path gets for free.
   const withNouns = (call) => {
     const tool = toolbox.get(call.name);
-    return { ...call, nounSingular: tool?.nounSingular, nounPlural: tool?.nounPlural };
+    return {
+      ...call,
+      nounSingular: tool?.nounSingular,
+      nounPlural: tool?.nounPlural,
+      summary: call.summary || tool?.replaySummary?.(call.args) || ''
+    };
   };
 
   // Flush the stretch accumulated so far into display items.
@@ -726,7 +740,13 @@ function walkTranscript({
       if (msg.tool_calls?.length) {
         for (const tc of msg.tool_calls) {
           const name = tc.function?.name;
-          if (name) stretch.push({ name, callId: tc.id, state: 'done' });
+          if (!name) continue;
+          // Arguments are the only surviving description of a call: nothing
+          // persists the summary the live handler emitted (it goes out over
+          // the event bus, not into the session), so keep them to replay a
+          // subject with withNouns(). They may arrive as an object or as the
+          // OpenAI-shaped JSON string.
+          stretch.push({ name, callId: tc.id, state: 'done', args: parseToolArgs(tc.function?.arguments) });
         }
       }
       continue;
@@ -741,6 +761,20 @@ function walkTranscript({
   }
   // Trailing calls after the last visible message still need their items.
   flush();
+}
+
+/* Tool-call arguments as stored: sometimes an object, sometimes the JSON string
+ * an OpenAI-shaped response carries. Returns {} when absent or unparseable so
+ * callers can pass it straight to replaySummary(). */
+function parseToolArgs(value) {
+  if (value && typeof value === 'object') return value;
+  if (typeof value !== 'string' || !value.trim()) return {};
+  try {
+    const parsed = JSON.parse(value);
+    return (parsed && typeof parsed === 'object') ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 function isHiddenFromUser(msg) {
@@ -796,6 +830,7 @@ function transcriptLines({
 
 module.exports = {
   storedToolBlocks,
+  parseToolArgs,
   walkTranscript,
   transcriptLines,
   isHiddenFromUser,

@@ -43,6 +43,19 @@ class EditTool extends Tool {
     ];
   }
 
+  /* Replay-side twin of handler()'s summary. The live one colors the +/- line
+   * counts; whether the file existed is unknowable from the arguments alone, so
+   * the replay shows the add count and leaves the removal colored at runtime. */
+  replaySummary(args = {}) {
+    const { file_path, old_str, new_str } = args;
+    if (!file_path) return '';
+    const added = typeof new_str === 'string' ? new_str.split('\n').length : 0;
+    const removed = typeof old_str === 'string' ? old_str.split('\n').length : 0;
+    return `${this.simplifyPath(file_path)} `
+      + `${ANSI.fg('-' + removed, EditTool.REM_COLOR)} `
+      + `${ANSI.fg('+' + added, EditTool.ADD_COLOR)}`;
+  }
+
   async handler(args, tool) {
     let { file_path, old_str, new_str } = args;
     let temp_path = path.join(tool.temppath, 'edit-' + ID());

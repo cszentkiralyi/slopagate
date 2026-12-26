@@ -1,5 +1,5 @@
 const path = require('node:path');
-const { Logger } = require('../util.js');
+const { Logger, truncate } = require('../util.js');
 
 class Tool {
   static TRIM_MSG = '[...trimmed tool output...]';
@@ -70,6 +70,19 @@ class Tool {
   
   aggregate(n) {
     return `${this.name} ${n} ${this.nounPlural}`;
+  }
+
+  /* One-line label for this call, reconstructed from its arguments. Live calls
+   * derive their own summary inside handler(), but nothing persists it: a
+   * stored `role: 'tool'` result carries only { content, tool_call_id,
+   * tool_name }, so the transcript/scroller replay had no summary to render and
+   * showed `Bash()` instead of `Bash(cat file)`. Override to reproduce what the
+   * live handler showed; the default is the first string argument, which is
+   * right for most tools (path, command, pattern). */
+  replaySummary(args = {}) {
+    const first = Object.values(args).find(v => typeof v === 'string' && v.trim());
+    if (!first) return '';
+    return truncate(String(first).replaceAll('\n', '\\n'), 50);
   }
   log(x) { Logger.log(`Tool:${this.name} ${x}`); }
 }

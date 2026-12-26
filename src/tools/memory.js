@@ -35,6 +35,11 @@ Best practices: call memory.list() first to avoid duplicates, use memory.read('<
 
   normalize() { return null; }
 
+  /* Replay-side twin of handler()'s summary: the action alone. */
+  replaySummary(args = {}) {
+    return args.action || 'unknown';
+  }
+
   async handler(args, tool) {
     const memory = new Memory(this.harness.config);
     await memory.init();

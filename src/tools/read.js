@@ -49,6 +49,18 @@ class ReadTool extends Tool {
     ];
   }
 
+  /* Replay-side twin of handler()'s summary (path, plus the line range when
+   * one was asked for), so a resumed transcript reads like the live call did. */
+  replaySummary(args = {}) {
+    let { file_path, start_line, end_line } = args;
+    try { start_line = parseInt(start_line, 10) } catch (e) { start_line = null; }
+    try { end_line = parseInt(end_line, 10) } catch (e) { end_line = null; }
+    let range = '';
+    if (start_line || end_line)
+      range = ':' + (start_line || 1) + (end_line ? ('-' + end_line) : '+');
+    return file_path ? `${this.simplifyPath(file_path)}${range}` : '';
+  }
+
   async handler(args, tool) {
     let { file_path, start_line, end_line } = args;
     try { start_line = parseInt(start_line, 10) } catch (e) { start_line = null; }
