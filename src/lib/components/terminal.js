@@ -62,7 +62,13 @@ class Terminal extends Container {
       if (resumed) return;
       resumed = true;
       this.#suspended = false;
-      if (focus && focus !== this.focused) this.giveFocus(focus);
+      // Restore only if the screen hasn't taken focus since. The turn keeps
+      // running while the scroller is up, so a permission prompt can be raised
+      // in the background: it captures a null prevFocus (we just took it),
+      // then takes focus for itself. Handing back a stale focus here would
+      // steal it from that picker, leaving it rendered but deaf — no key ever
+      // reaches it, so the prompt can never be answered and the turn hangs.
+      if (focus && !this.focused) this.giveFocus(focus);
       this.#first_draw = true; // force a full redraw of the restored screen
       this.draw();
     };

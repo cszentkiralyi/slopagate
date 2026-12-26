@@ -846,6 +846,31 @@ test('scroller: suspend/resume hands focus back to its component', () => {
   });
 });
 
+// The turn keeps running while the user reads the detailed transcript, so a
+// permission prompt can be raised during the scroller. suspend() has taken
+// focus away, so the picker captures prevFocus === null and then takes focus
+// itself. On resume the saved focus (the text input) is restored unconditionally,
+// stealing focus from the live picker: it renders but ignores every key, so the
+// user is stuck — the prompt can never be answered and the turn never proceeds.
+test('scroller: resuming must not steal focus from a picker raised in the background', () => {
+  const Terminal = require('../src/lib/components/terminal.js');
+  withFakeTerminal(() => {
+    const t = new Terminal({ gap: 1 });
+    const input = { key: () => {} };
+    t.giveFocus(input);
+
+    const resume = t.suspend();      // user opens the scroller; focus -> null
+
+    const picker = { key: () => {}, render: () => ({ lines: [], dirty: false }) };
+    t.appendChild(picker); // prompt raised by the background turn
+    t.giveFocus(picker);
+
+    resume();
+    assert.equal(t.focused, picker,
+      'the live picker must keep focus, or its keys go nowhere');
+  });
+});
+
 test('scroller: a second suspend is harmless and its resume is one-shot', () => {
   const Terminal = require('../src/lib/components/terminal.js');
   withFakeTerminal(() => {

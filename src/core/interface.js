@@ -421,12 +421,17 @@ class Interface {
 
   #runPicker(message, choices) {
     const picker = new TUI.Picker({ message, choices, inactiveSymbol: ' ' });
-    const prevFocus = this.#terminal.focused;
+    // Capture the focus to hand back *after* resolving, not now: the turn keeps
+    // running while the scroller owns the screen, so a prompt raised in the
+    // background sees focused === null (suspend() took it). Restoring that null
+    // would leave the screen with nothing focused once the answer lands, so
+    // fall back to the text input the user is typing into.
+    const fallbackFocus = this.#chat_input;
     return new Promise((resolve, reject) => {
       let select = (v) => {
         Logger.log(`Interface: selected choice, removing & drawing`);
         this.#terminal.removeChild(picker);
-        this.#terminal.giveFocus(prevFocus);
+        this.#terminal.giveFocus(fallbackFocus);
         this.#terminal.draw();
         resolve(v);
       };
