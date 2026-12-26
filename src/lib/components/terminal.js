@@ -109,19 +109,17 @@ class Terminal extends Container {
     if (this.#first_draw) {
       this.#first_draw = false;
       //this.log('Term: first draw');
-      // Full frames are written with eraseDown from the current cursor row,
-      // then every line (no trailing newline — a trailing '\n' would advance
-      // the cursor to a phantom row that eraseDown then paints over,
-      // eating a line on the next render). The diff path, by contrast,
-      // always ends its frame with '\n'. For the next diff's
-      // cursorUp(clearHeight) to travel the right distance, the cursor must
-      // end up one row below the last drawn line either way — so after a
-      // newline-less full frame, step the cursor up one row. Without this,
-      // the first incremental draw after a resume (suspend forces
-      // #first_draw) over-travels by one: the bottom row survives as stale
-      // HUD and a middle row is skipped.
-      fs.writeSync(process.stdout.fd, ANSI.eraseDown() + lines.join('\n'));
-      if (lines.length) fs.writeSync(process.stdout.fd, ANSI.cursorUp(1));
+      // The next diff clears `prev.length - skip` rows by moving the cursor
+      // up that many rows, which is only the right distance if the cursor
+      // starts one row *below* the last drawn line. The diff path ends with
+      // '\n' and so lands there naturally; a full frame writing its lines
+      // joined with no trailing newline leaves the cursor *on* the last row,
+      // one row short. The first diff after that over-travels: it clears from
+      // a row too high, redrawing the HUD row and skipping the one beneath.
+      // Emit the newline the diff path emits, so both leave the cursor in the
+      // same place. (The previous attempt stepped the cursor *up* instead,
+      // which is the same error in the other direction.)
+      fs.writeSync(process.stdout.fd, ANSI.eraseDown() + lines.join('\n') + '\n');
       this._lines = lines;
       return;
     }
