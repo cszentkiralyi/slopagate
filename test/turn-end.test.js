@@ -94,6 +94,19 @@ test('formatTurnEnd renders one line for both outcomes', () => {
   assert.equal(interrupted.color, 160);
 });
 
+test('every surface that formats a turn end imports the formatter', () => {
+  // A missing import here is a runtime crash on the first turn end, long after
+  // load: `require` only checks the module exists, not that the binding does.
+  // Callers must import formatTurnEnd (or not call it at all).
+  const fs = require('node:fs');
+  const uses = ['../src/core/program.js', '../src/lib/harness.js'];
+  for (const rel of uses) {
+    const src = fs.readFileSync(require.resolve(rel), 'utf8');
+    if (!/formatTurnEnd\(/.test(src)) continue;
+    assert.ok(/formatTurnEnd\s*[,}]/.test(src), `${rel} imports formatTurnEnd`);
+  }
+});
+
 test('the agent never sends a client-only message to the endpoint', () => {
   // Tripwire for the whitelist in sendToEndpoint: an unknown role would go out
   // verbatim (the filter keeps only API field names) and the endpoint would

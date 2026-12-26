@@ -14,7 +14,7 @@ const Skills = require('../lib/skills.js');
 const Config = require('../core/config.js');
 const Commands = require('./commands.js');
 
-const { Logger, formatMs, formatTurnEnd, truncate } = require('../util.js');
+const { Logger, formatTurnEnd, truncate } = require('../util.js');
 const { Hash } = require('../lib/hash.js');
 
 const ReadTool = require('../tools/read.js');

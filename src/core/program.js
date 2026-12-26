@@ -16,7 +16,7 @@ const Scroller = require('../lib/components/scroller.js');
 const Slopdown = require('../lib/sd.js');
 const Skills = require('../lib/skills.js');
 
-const { Logger, formatMs, formatBodyGlyph, truncate } = require('../util.js');
+const { Logger, formatTurnEnd, formatBodyGlyph, truncate } = require('../util.js');
 
 /**
  * Find the cutoff index for the last `count` user messages.
