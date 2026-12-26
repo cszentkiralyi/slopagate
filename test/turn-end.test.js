@@ -152,3 +152,25 @@ test('a stored session with no turn markers still replays', () => {
   });
   assert.deepEqual(lines, ['\u001b[38:5:117m❯ hi\u001b[0m', 'hello']);
 });
+
+test('resume hands the marker to the interface with its role', () => {
+  // The resume path feeds walkTranscript's messages straight into
+  // addMessage, so the role has to survive the hop — otherwise the boundary
+  // renders as an unknown role and silently disappears from a resumed turn.
+  const { walkTranscript } = require('../src/lib/grouping.js');
+  const { h, messages } = boundaryHarness();
+  h.beginTurn();
+  h.setTurnPhrase('Ran Bash');
+  h.endTurn();
+
+  const added = [];
+  walkTranscript({ messages, onMessage: (m) => added.push(m) });
+  assert.equal(added.length, 1);
+  assert.equal(added[0].role, 'turn_end');
+  assert.ok(added[0].content.includes(formatTurnEnd(messages[0].turnEnd).msg));
+
+  // ...and the interface must know that role. Asserted on the source because a
+  // real Interface takes over stdin.
+  const src = require('node:fs').readFileSync(require.resolve('../src/core/interface.js'), 'utf8');
+  assert.match(src, /role === 'turn_end'/, 'interface renders a turn_end role');
+});

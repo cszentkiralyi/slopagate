@@ -195,6 +195,12 @@ class Interface {
       inst.state = state || 'static';
       return inst;
     }
+    // Turn boundaries: the content arrives pre-formatted and pre-colored from
+    // util.formatTurnEnd — the same string the live line used, and the same one
+    // the scroller renders — so both paths land on one TUI.Text.
+    if (role === 'turn_end') {
+      return new TUI.Text({ id, role, content: content || formatTurnEnd(turnEnd || {}).msg });
+    }
     if (role === 'startup') {
       return new TUI.Text({ id, role, content, fg: 'gray' });
     }
@@ -224,11 +230,6 @@ class Interface {
       return inst;
     }
     if (role === 'system') {
-      return new TUI.Text({ id, role, content });
-    }
-    // Turn boundaries: the content arrives pre-formatted and pre-colored from
-    // util.formatTurnEnd, the same string the live line used.
-    if (role === 'turn_end') {
       return new TUI.Text({ id, role, content });
     }
     return null; // unknown role: nothing to render
