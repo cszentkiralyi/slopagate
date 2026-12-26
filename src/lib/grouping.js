@@ -274,8 +274,6 @@ function groupToolCalls(events, opts = {}) {
   // keys rendered earlier but no longer open (barrier splits); re-shown
   // until the caller removes them explicitly
   const frozen = new Map();
-  // coalesce/summary groups merge onto one shared line item
-  const countLine = { key: 'coalesce-line', kind: 'count', name: null, calls: [], mode: 'coalesce' };
   // first-appearance order of every group ever opened
   const order = [];
 
@@ -324,7 +322,6 @@ function groupToolCalls(events, opts = {}) {
   // can garbage-collect their UI.
   const closeAll = () => {
     for (const [key, group] of open) {
-      if (group === countLine) continue;
       freezeGroup(group);
     }
   };
@@ -439,18 +436,23 @@ function groupToolCalls(events, opts = {}) {
     }
     if (mode === 'coalesce' || mode === 'summary') {
       if (mode === 'coalesce') {
-        // All coalesce calls merge onto the single shared count line;
-        // per-call noun metadata lives on the members for renderCountText.
-        if (!open.has(countLine.key)) {
-          countLine.calls = [];
-          open.set(countLine.key, countLine);
+        // All calls in the current stretch merge onto one count line; per-call
+        // noun metadata lives on the members for renderCountText. Find the
+        // open coalesce group (keyed by name null) instead of always opening a
+        // fresh one — otherwise every call in a stretch is its own line.
+        target = null;
+        for (const group of open.values()) {
+          if (group.kind === 'count' && group.name === null) {
+            target = group;
+            break;
+          }
         }
-        target = open.get(countLine.key);
+        if (!target) target = openGroup(null, mode, entry);
       } else {
         // Summary: per-tool counts stay separate, one group per tool.
         target = null;
         for (const group of open.values()) {
-          if (group !== countLine && group.kind === 'count' && group.name === name) {
+          if (group.kind === 'count' && group.name === name) {
             target = group;
             break;
           }
@@ -482,7 +484,7 @@ function groupToolCalls(events, opts = {}) {
       // spinners.
       if (entry.callId) {
         for (const group of [...open.values(), ...frozen.values()]) {
-          if (group === countLine || group.name !== name) continue;
+          if (group.name !== name) continue;
           if (group.calls.some(c => c.callId === entry.callId)) {
             settle(group, entry);
             return;
@@ -496,7 +498,7 @@ function groupToolCalls(events, opts = {}) {
       // a settled event join another tool's group and lose noun metadata).
       target = null;
       for (const group of open.values()) {
-        if (group !== countLine && group.kind === 'detail' && group.name === name) {
+        if (group.kind === 'detail' && group.name === name) {
           target = group;
           break;
         }
@@ -515,7 +517,7 @@ function groupToolCalls(events, opts = {}) {
     // Pending event: join the stretch's open group for this tool, or open one
     target = null;
     for (const group of open.values()) {
-      if (group !== countLine && group.kind === 'detail' && group.name === name) {
+      if (group.kind === 'detail' && group.name === name) {
         target = group;
         break;
       }
@@ -604,7 +606,6 @@ function groupToolCalls(events, opts = {}) {
   const items = [];
   const removed = new Set();
   const render = (group) => {
-    if (group === countLine) return;
     if (group.kind === 'detail') {
       const { subject, body, state } = renderDetailGroup(group);
       items.push({ kind: 'detail', key: group.key, name: group.name, subject, body, state });
@@ -625,10 +626,10 @@ function groupToolCalls(events, opts = {}) {
       render(group);
     }
   }
-  const line = open.get(countLine.key);
-  if (line && line.calls.length) {
-    items.push({ kind: 'count', key: countLine.key, name: null, text: renderCountText(line) });
-  }
+  // The coalesce line is an ordinary group now: it freezes like any other on a
+  // break, and the generic passes above render it from `open` or `frozen`
+  // accordingly. Reading it from `open` only is what made it vanish once a
+  // break had frozen it.
   return { items, removed };
 }
 

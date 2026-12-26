@@ -180,6 +180,39 @@ test('coalesce: count is stable as the stretch is re-fed event by event', () => 
   ]);
 });
 
+// Model text is a grouping barrier: it must close the stretch so a later call
+// opens a fresh line. closeAll used to skip the coalesce count line, so it
+// stayed open across the break and absorbed the post-message call — "Read 1
+// file" became "Read 2 files" spanning the narration.
+test('coalesce: model text starts a new count line', () => {
+  const { items } = groupToolCalls([
+    live('Read', 'c1', 'done', 'a.js'),
+    { role: 'assistant', content: 'Let me check.' },
+    live('Read', 'c2', 'done', 'b.js'),
+  ], { mode: 'coalesce' });
+  assert.equal(items.length, 2);
+  assert.equal(items[0].text, 'Read 1 file');
+  assert.equal(items[1].text, 'Read 1 file');
+});
+
+test('summary: model text starts a new count line', () => {
+  const { items } = groupToolCalls([
+    live('Read', 'c1', 'done', 'a.js'),
+    { role: 'assistant', content: 'Let me check.' },
+    live('Read', 'c2', 'done', 'b.js'),
+  ], { mode: 'summary' });
+  assert.equal(items.length, 2);
+});
+
+// Calls inside one stretch still merge onto a single line.
+test('coalesce: calls in one stretch merge onto one line', () => {
+  const { items } = groupToolCalls([
+    live('Read', 'c1', 'done', 'a.js'),
+    live('Bash', 'c2', 'done', 'ls'),
+  ], { mode: 'coalesce' });
+  assert.equal(items.length, 1);
+});
+
 test('summary: per-tool counts stay separate', () => {
   const { items } = groupToolCalls([
     live('Read', 'c1', 'done', 'a.js'),
