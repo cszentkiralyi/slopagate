@@ -17,6 +17,7 @@ class Terminal extends Container {
   name = 'Terminal';
   
   get last_draw() { return this.#last_draw };
+  set last_draw(v) { this.#last_draw = v };
   
   static DRAW_FPS = 60;
   static DRAW_GAP_MS = 1000 / this.DRAW_FPS;
@@ -131,7 +132,13 @@ class Terminal extends Container {
     }
     
     let len = lines.length, plen = prev.length;
-    if (skip > plen && len > plen) skip = plen;
+    // skip is a prefix count of rows that are byte-identical to the last drawn
+    // frame, so it is always bounded by both frames' lengths. Clamping it to
+    // `plen` only while the frame grew (the old guard) silently turned a
+    // legitimate large prefix into "paint everything from here", and one that
+    // exceeded `plen` made the diff travel to a negative row. Clamp unconditionally.
+    if (skip > plen) skip = plen;
+    if (skip > len) skip = len;
     if (!dirty && skip < len) return; // TODO: is this witchcraft? idk why it's here
     
     let output = '',

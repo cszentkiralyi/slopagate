@@ -145,8 +145,12 @@ class Spinner extends Component {
 
     //this.log(`Spinner: returning result of ${lines.length} lines, skip ${(dirty ? 0 : lines.length)}, dirty ${dirty}`);
 
+    // Same contract as Text: skip is the count of leading rows the diff can
+    // leave alone, and a spinner reports its own change, never a prefix —
+    // when it recycles identical lines its container may already have moved
+    // every row below it, so claiming the body as unchanged would over-clear.
     return {
-      lines, dirty, skip: (dirty ? 0 : lines.length)
+      lines, dirty, skip: 0
     };
   }
 }

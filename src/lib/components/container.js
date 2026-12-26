@@ -40,7 +40,16 @@ class Container extends Component {
       lines.push(...result.lines.map(l => ANSI.cursorHoriz(leftPad) + l + ANSI.cursorHoriz(rightPad)));
       haveGap = this.gap && i < lastChild;
       if (haveGap) lines.push('');
-      if (!dirty && result.skip) skip += result.skip + (haveGap && !result.dirty ? 1 : 0);
+      // skip is the count of leading rows that are byte-identical to the last
+      // drawn frame, so the diff can leave the cursor there instead of
+      // travelling to row 0. It is only ever a *prefix* property: a child's
+      // skip counts unchanged rows *inside* that child, which is only true
+      // while every row above it is also unchanged. Once a child is dirty the
+      // prefix is over — the old code kept accumulating after that point,
+      // claiming rows as identical that had in fact shifted down; the diff
+      // then over-cleared and repainted only a prefix, so rows appended or
+      // settled mid-frame never reached the screen.
+      if (!dirty && result.skip) skip += result.skip + (haveGap ? 1 : 0);
       dirty ||= result.dirty;
     });
     //this.log(`${this.name}: done rendering, ${lines.length} lines, skip ${skip}, dirty ${dirty}`);
