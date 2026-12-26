@@ -951,7 +951,11 @@ class Program {
         role: 'model',
         content: this.md.toAnsi(event.content.trim())
       });
-      this.#resetToolGroups();
+      // Model text is a grouping barrier, not a log reset: the event log
+      // stays intact so an in-flight call's settled result still settles its
+      // pending member. Wiping the log here orphaned in-flight calls — their
+      // results opened a fresh group while the spinner spun forever.
+      this.#liveToolEvents.push({ kind: 'break' });
       this.interface.draw();
     });
     Events.on('skill:start', ({ skillName }) => {

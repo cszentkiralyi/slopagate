@@ -333,6 +333,46 @@ test('closing a group clears pending members so no spinner is stranded', () => {
   }
 });
 
+// The user-visible bug: a barrier tool's result landed after its group had
+// been closed, fell through the pending-only match, and opened a duplicate
+// group while the original kept spinning.
+test('barrier: result settling a frozen group never opens a duplicate', () => {
+  const { items } = groupToolCalls([
+    live('Bash', 'c1', 'spin', 'ls'),
+    { name: 'Read', callId: 'c2', state: 'spin', mode: 'barrier' }, // barrier: closes the Bash group
+    live('Bash', 'c1', 'done', 'ls output'),                         // result lands late
+  ], { mode: 'adaptive', tools: { bash: { mode: 'barrier' } } });
+  const bashItems = items.filter(i => i.name === 'Bash');
+  assert.equal(bashItems.length, 1, 'one Bash call must stay one item');
+  assert.equal(bashItems[0].state, 'done', 'the late result settles in place');
+  assert.equal(items.length, 2, 'the barrier call keeps its own item');
+});
+
+test('barrier: a barrier group stays frozen after its result settles', () => {
+  const { items } = groupToolCalls([
+    { name: 'Bash', callId: 'c1', state: 'spin' },
+    { name: 'Bash', callId: 'c1', state: 'done' },
+    { name: 'Bash', callId: 'c2', state: 'pending' }, // never settles
+  ], { mode: 'adaptive', tools: { bash: { mode: 'barrier' } } });
+  assert.equal(items.length, 2);
+  assert.equal(items[0].state, 'done');
+  assert.notEqual(items[1].state, 'pending', 'a frozen, never-settled call must not spin');
+});
+
+test('model text mid-call does not orphan the in-flight result', () => {
+  // Live path after the program.js fix: text pushes { kind: 'break' }
+  // instead of wiping the event log.
+  const { items } = groupToolCalls([
+    live('Read', 'c1', 'spin', 'a.js'),
+    { role: 'assistant', content: 'let me check that' },
+    { role: 'assistant', content: '' }, // empty text: not a boundary
+    live('Read', 'c1', 'done', 'contents'),
+  ]);
+  const readItems = items.filter(i => i.name === 'Read');
+  assert.equal(readItems.length, 1);
+  assert.equal(readItems[0].state, 'done');
+});
+
 test('break item closes open groups', () => {
   const { items } = groupToolCalls([
     live('Read', 'c1', 'done', 'a.js'),

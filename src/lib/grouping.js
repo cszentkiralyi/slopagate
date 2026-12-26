@@ -325,16 +325,34 @@ function groupToolCalls(events, opts = {}) {
   const closeAll = () => {
     for (const [key, group] of open) {
       if (group === countLine) continue;
-      // Safety net: a group that closes while a member is still pending would
-      // keep its spinner alive on screen forever (nothing will ever settle it —
-      // the result event finds no open group to land on). Freeze the member at
-      // its last seen state so the stretch stops rendering as busy.
-      for (const call of group.calls) {
-        if (call.state === 'pending') call.state = 'unknown';
-      }
-      open.delete(key);
-      frozen.set(key, group);
+      freezeGroup(group);
     }
+  };
+
+  // Close one group, freezing members still 'pending' so a group that
+  // never receives its result stops rendering as busy.
+  const freezeGroup = (group) => {
+    for (const call of group.calls) {
+      if (call.state === 'pending') call.state = 'unknown';
+    }
+    open.delete(group.key);
+    frozen.set(group.key, group);
+  };
+
+  // Find the member that a settled event should update: an exact callId
+  // match first, else the most recent not-yet-settled member. Never matches
+  // on `state === 'pending'` alone — a member frozen mid-call (or seeded
+  // from a replayed result) must still be settleable, and requiring
+  // 'pending' is what let results fall through and open duplicates.
+  const findSettleTarget = (group, entry) => {
+    if (entry.callId) {
+      return group.calls.findLast(c => c.callId === entry.callId) || null;
+    }
+    for (let i = group.calls.length - 1; i >= 0; i--) {
+      const c = group.calls[i];
+      if (c.state !== 'done' && c.state !== 'error') return c;
+    }
+    return null;
   };
 
   // Attach a settled result (state !== 'pending') to the matching pending
@@ -346,17 +364,7 @@ function groupToolCalls(events, opts = {}) {
   // share one callId but the member is no longer pending after the first.
   const settle = (group, entry) => {
     if (!entry.state || entry.state === 'pending') return;
-    let target = null;
-    if (entry.callId) {
-      target = group.calls.find(c => c.callId === entry.callId && c.state === 'pending')
-        || group.calls.findLast(c => c.callId === entry.callId)
-        || null;
-    }
-    if (!target) {
-      for (let i = group.calls.length - 1; i >= 0; i--) {
-        if (group.calls[i].state === 'pending') { target = group.calls[i]; break; }
-      }
-    }
+    const target = findSettleTarget(group, entry);
     if (!target) return;
     Object.assign(target, { state: entry.state });
     if (entry.summary !== undefined) target.summary = entry.summary;
@@ -405,36 +413,28 @@ function groupToolCalls(events, opts = {}) {
       // while the result opened a fresh group — leaving the frozen member
       // un-settleable and its spinner running forever.
       //
-      // So: settle onto the matching member of this call's own group first
-      // (open or frozen, since this call's group is normally closed by a
-      // later barrier's closeAll), and only open a new group for a callId
-      // we haven't seen.
+      // So: settle onto the matching member of this call's own group — which
+      // is frozen (by a later barrier's closeAll) exactly as often as open.
+      // The frozen group settles *in place* and stays frozen: re-opening it
+      // into the live stretch let settled barrier groups mutate and
+      // re-render, blanking the transcript. Only a callId we've never seen
+      // opens a new group.
       if (entry.callId) {
-        let member = null;
-        for (const group of open.values()) {
-          const m = group.calls.findLast(c => c.callId === entry.callId);
-          if (m) { member = m; target = group; break; }
-        }
-        if (!member) {
-          for (const group of frozen.values()) {
-            const m = group.calls.findLast(c => c.callId === entry.callId);
-            if (m) { member = m; target = group; break; }
+        for (const group of [...open.values(), ...frozen.values()]) {
+          if (group.name !== name) continue;
+          if (group.calls.some(c => c.callId === entry.callId)) {
+            settle(group, entry);
+            return;
           }
-        }
-        if (target) {
-          // Re-open the group if it was frozen: its result has landed, so it
-          // belongs in the live stretch, not in frozen history.
-          if (frozen.has(target.key)) {
-            frozen.delete(target.key);
-            open.set(target.key, target);
-          }
-          settle(target, entry);
-          return;
         }
       }
       closeAll();
       target = openGroup(name, mode, entry);
       settle(target, entry);
+      // A barrier group is terminal: close it immediately so the next
+      // barrier call starts a fresh group, and a straggling result can't
+      // re-open it. Its own result settles above, in place, by callId.
+      freezeGroup(target);
       return;
     }
     if (mode === 'coalesce' || mode === 'summary') {
@@ -467,20 +467,20 @@ function groupToolCalls(events, opts = {}) {
     // Adaptive/list: a settled event for a known callId updates its pending
     // member; only a new (pending) event joins or opens a group.
     if (entry.state && entry.state !== 'pending') {
-      // Prefer an exact callId match in a still-open group of the same tool.
-      // A barrier call closes open groups *before* its own result event
-      // arrives, so the id must also be checked against frozen groups —
-      // otherwise the result falls through and opens a duplicate standalone.
+      // Prefer an exact callId match in a group of the same tool, open or
+      // frozen — a barrier call closes open groups *before* its own result
+      // event arrives, so the id must also be checked against frozen groups.
+      // Match on the callId alone (no state requirement) and settle in place:
+      // the frozen group stays frozen. Requiring 'pending', or re-opening
+      // frozen groups, is what produced duplicate groups and stranded
+      // spinners.
       if (entry.callId) {
-        for (const group of open.values()) {
+        for (const group of [...open.values(), ...frozen.values()]) {
           if (group === countLine || group.name !== name) continue;
-          const member = group.calls.find(c => c.callId === entry.callId && c.state === 'pending');
-          if (member) { settle(group, entry); return; }
-        }
-        for (const group of frozen.values()) {
-          if (group === countLine || group.name !== name) continue;
-          const member = group.calls.find(c => c.callId === entry.callId && c.state === 'pending');
-          if (member) { settle(group, entry); return; }
+          if (group.calls.some(c => c.callId === entry.callId)) {
+            settle(group, entry);
+            return;
+          }
         }
       }
       // No matching pending member: treat as a fresh call (replay without

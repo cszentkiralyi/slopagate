@@ -240,6 +240,9 @@ class Interface {
     }
     // TODO: may be wrong for us to trigger this?
     this.draw();
+    // Return the component instance so callers that re-render an item in
+    // place (tool groups settling a result) can find and update it.
+    return inst;
   }
   
   getInputHint(value) {
