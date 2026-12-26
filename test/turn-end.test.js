@@ -107,10 +107,12 @@ test('every surface that formats a turn end imports the formatter', () => {
   }
 });
 
-test('a tool that finishes after its turn is tagged with the turn it ran in', async () => {
-  // The live stretch is retired at the boundary. A result that lands later
-  // would otherwise open a group in the *next* turn and spin forever, so every
-  // display message carries the turn it was sent in and the UI can drop it.
+test('a tool that finishes after its turn still emits its result untagged', async () => {
+  // The live stretch is retired at the boundary; a late result must still
+  // reach the UI. It used to carry a turn tag the UI compared against a
+  // single stored id, which silently ate events from the turn still on
+  // screen — the tag and the filter are gone (grouping's freezeGroup now
+  // handles stragglers), so the event must simply keep flowing.
   const Events = require('../src/events.js');
   const Toolbox = require('../src/lib/toolbox.js');
   const { h, messages } = boundaryHarness();
@@ -137,9 +139,21 @@ test('a tool that finishes after its turn is tagged with the turn it ran in', as
 
   const late = seen.at(-1);
   assert.ok(late && late.state === 'done', 'the late result was still emitted');
-  assert.equal(late.turnId, 1, 'tagged with the turn that called it');
-  assert.notEqual(late.turnId, h.turnId, 'and with no turn still in flight');
+  assert.ok(!('turnId' in late), 'events carry no turn tag');
   assert.equal(messages[0].role, 'turn_end');
+});
+
+test('beginTurn is idempotent and endTurn resets the clock', () => {
+  // beginTurn is called twice per user turn (submit, then agent start): it
+  // must only ever move the clock, never mint a second identity. The turnId
+  // it used to bump is gone — this test pins the replacement invariant.
+  const { h } = boundaryHarness();
+  h.beginTurn(1000);
+  h.beginTurn(5000); // agent start: clock must NOT move
+  assert.equal(h.endTurn().elapsed, Date.now() - 1000, 'measured from the first clock');
+  h.beginTurn();
+  h.endTurn();
+  assert.ok(h.endTurn().elapsed === 0, 'endTurn clears the clock');
 });
 
 test('the agent never sends a client-only message to the endpoint', () => {

@@ -563,10 +563,6 @@ class Harness {
    * message (see #endTurn). */
   #turnStart = null;
   #turnPhrase = null;
-  // Identity of the turn in flight, handed to tools so a message they emit
-  // late (an await that outlives the turn) can be recognised as belonging to a
-  // turn that has already ended instead of reopening its display group.
-  #turnId = 0;
 
   /* The past-tense activity line for the turn in flight ("Ran Bash"). Only
    * the UI knows it, so Program hands it over before the turn ends and it
@@ -580,14 +576,6 @@ class Harness {
    * rather than the queue wait behind a slow fork or compaction. */
   beginTurn(at = Date.now()) {
     if (this.#turnStart == null) this.#turnStart = at;
-    this.#turnId++;
-  }
-
-  /* Identity of the turn in flight. Tools tag every display message with it;
-   * the UI compares against its own counter when deciding whether an event is
-   * still part of the turn on screen. */
-  get turnId() {
-    return this.#turnId;
   }
 
   /* Record the turn's end in the master context and report it.
@@ -607,9 +595,6 @@ class Harness {
     const from = start ?? this.#turnStart;
     const elapsed = from == null ? 0 : Date.now() - from;
     const at = Date.now();
-    // Ends the turn's identity before anything downstream sees the boundary:
-    // the UI retires the stretch as soon as this arrives.
-    this.#turnId++;
     const words = phrase ?? this.#turnPhrase;
     this.#turnStart = null;
     this.#turnPhrase = null;
