@@ -117,3 +117,38 @@ test('the agent never sends a client-only message to the endpoint', () => {
   assert.ok(!/context\.messages\.map\(filterMsg\)/.test(src),
     'payload must be built from the filtered list');
 });
+
+test('replaying a session redraws the turn end line from the marker', () => {
+  // The live line is gone once the process exits; the scroller and resume must
+  // rebuild it from the stored marker, using the shared formatter.
+  const { transcriptLines } = require('../src/lib/grouping.js');
+  const { h, messages } = boundaryHarness();
+  h.beginTurn();
+  h.setTurnPhrase('Ran Bash');
+  const end = h.endTurn();
+
+  const lines = transcriptLines({
+    messages: [
+      { role: 'user', content: 'do a thing' },
+      { role: 'assistant', tool_calls: [{ id: 'c1', function: { name: 'Bash', arguments: '{"command":"ls"}' } }] },
+      ...messages,
+      { role: 'user', content: 'next thing' }
+    ]
+  });
+  const endLine = lines.find((l) => /Worked|Ran/.test(l) && / for /.test(l));
+  assert.ok(endLine, 'a turn end line is in the replayed transcript');
+  assert.ok(endLine.includes(formatTurnEnd(end).msg), 'same words the live line used');
+});
+
+test('a stored session with no turn markers still replays', () => {
+  // Nothing may depend on a boundary existing: sessions written before the
+  // marker must resume and scroll exactly as before.
+  const { transcriptLines } = require('../src/lib/grouping.js');
+  const lines = transcriptLines({
+    messages: [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: 'hello' }
+    ]
+  });
+  assert.deepEqual(lines, ['\u001b[38:5:117m❯ hi\u001b[0m', 'hello']);
+});

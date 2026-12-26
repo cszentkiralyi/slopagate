@@ -1,7 +1,7 @@
 const TUI = require('../lib/tui.js');
 const ANSI = require('../lib/ansi.js');
 const Events = require('../events.js');
-const { Logger } = require('../util.js');
+const { Logger, formatTurnEnd } = require('../util.js');
 
 class Interface {
   static CLI_PROMPT = '❯ ';
@@ -175,7 +175,7 @@ class Interface {
      renderTranscriptLines (off-screen, for the scroller) so a role's styling
      exists in exactly one place — duplicating it is what let the scroller
      drift out of sync with the live TUI. */
-  #buildMessageComponent({ role, content, id, state, subject, body }) {
+  #buildMessageComponent({ role, content, id, state, subject, body, turnEnd }) {
     if (role === 'user') {
       return new TUI.Text({
         id, role, content,
@@ -226,11 +226,16 @@ class Interface {
     if (role === 'system') {
       return new TUI.Text({ id, role, content });
     }
+    // Turn boundaries: the content arrives pre-formatted and pre-colored from
+    // util.formatTurnEnd, the same string the live line used.
+    if (role === 'turn_end') {
+      return new TUI.Text({ id, role, content });
+    }
     return null; // unknown role: nothing to render
   }
 
-  addMessage({ role, content, id, state, subject, body }) {
-    const inst = this.#buildMessageComponent({ role, content, id, state, subject, body });
+  addMessage({ role, content, id, state, subject, body, turnEnd }) {
+    const inst = this.#buildMessageComponent({ role, content, id, state, subject, body, turnEnd });
     if (!inst) return;
 
     const target = role === 'startup' ? this.#startup_messages : this.#chat_history;
@@ -412,7 +417,8 @@ class Interface {
         content: msg.content,
         subject: msg.subject,
         body: msg.body,
-        state: msg.state
+        state: msg.state,
+        turnEnd: msg.turnEnd
       });
       if (inst) container.appendChild(inst);
     }

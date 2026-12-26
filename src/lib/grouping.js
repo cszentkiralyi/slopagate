@@ -15,7 +15,7 @@
 // transcript scroller can all share it.
 
 const ANSI = require('./ansi.js');
-const { truncate, truncateBody } = require('../util.js');
+const { truncate, truncateBody, formatTurnEnd } = require('../util.js');
 
 const MAX_DISPLAY_LINES = 5;
 const MAX_LINE_LEN = 60;
@@ -757,6 +757,16 @@ function walkTranscript({
       stretch.push({ ...msg, role: 'tool' });
       continue;
     }
+    if (msg.role === 'turn_end') {
+      // The turn's own end line, replayed from the marker the harness stored
+      // rather than recomposed from a clock. The line closes the stretch first
+      // — same as visible model text — so a replayed turn never merges its
+      // tools with the next one's.
+      flush();
+      const { msg: line, color } = formatTurnEnd(msg.turnEnd || {});
+      onMessage({ role: 'turn_end', content: ANSI.fg(line, color) });
+      continue;
+    }
     onMessage({ role: msg.role, content: msg.content });
   }
   // Trailing calls after the last visible message still need their items.
@@ -806,6 +816,8 @@ function transcriptLines({
     // walkTranscript already prefixes the user glyph (the interface styles
     // user turns from the message content), so only color here.
     onMessage: (m) => {
+      // The turn-end line already carries its own color; everything else that
+      // isn't a user turn is plain.
       if (m.role === 'user') lines.push(ANSI.fg(m.content || '', 117));
       else lines.push(m.content || '');
     },
