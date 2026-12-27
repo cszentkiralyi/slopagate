@@ -70,7 +70,11 @@ class Terminal extends Container {
       // steal it from that picker, leaving it rendered but deaf — no key ever
       // reaches it, so the prompt can never be answered and the turn hangs.
       if (focus && !this.focused) this.giveFocus(focus);
-      this.#first_draw = true; // force a full redraw of the restored screen
+      // I don't know why Qwen did this, it's not necessary, the whole point
+      // of the ANSI alt buffer is to *preserve* main scrollback. We're just
+      // filling it with a duplicate render if we force this. I don't even
+      // know if we necessarily have to draw at all...
+      //this.#first_draw = true; // force a full redraw of the restored screen
       this.draw();
     };
   }
