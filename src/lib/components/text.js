@@ -55,23 +55,18 @@ class Text extends Component {
           : s => s;
     //Logger.log(`Text: lines = ${JSON.stringify(lines)}`);
     lines = lines.map(l => applyFg(applyBg(l)));
-    // `skip` tells the diff how many leading rows are already on screen, so it
-    // may never count rows the diff is about to move. A component rendered
-    // twice for one frame (Terminal#draw_inner calls render(), then draw()
-    // calls it again) compares its second pass against its own first pass and
-    // finds them identical — reporting the whole body as unchanged when every
-    // row below a change has in fact shifted down. That inflated prefix made
-    // the diff clear from the wrong row and repaint only a tail, so rows
-    // appended mid-frame never reached the screen. The parent container is
-    // what owns the prefix contract now: it stops accumulating the moment a
-    // child reports dirty, so a child only ever needs to report its own
-    // change, never a prefix.
+    // `skip` tells the diff how many leading rows are already on screen and
+    // byte-identical to the last drawn frame. The parent container accumulates
+    // child skips only while no child has reported dirty, so a component may
+    // only claim its body as an unchanged prefix when its lines are in fact
+    // unchanged (dirty === false); when it changed, the prefix is over and
+    // skip drops to 0.
     let dirty = Component.isDirty(this._lines, lines);
     this._lines = lines;
     return {
       lines,
       dirty,
-      skip: 0
+      skip: dirty ? 0 : lines.length
     };
   }
   

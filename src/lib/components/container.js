@@ -38,18 +38,21 @@ class Container extends Component {
         throw new Error();
       }
       lines.push(...result.lines.map(l => ANSI.cursorHoriz(leftPad) + l + ANSI.cursorHoriz(rightPad)));
-      haveGap = this.gap && i < lastChild;
+      // A gap only produces a screen row when another *visible* child follows
+      // it. Counting a gap after the last visible child (or before a hidden
+      // one) inflates the skip prefix with a row that doesn't exist, so the
+      // diff concludes nothing changed and never paints the rows below.
+      haveGap = this.gap && this.children.slice(i + 1).some(c => c && !c.hidden);
       if (haveGap) lines.push('');
       // skip is the count of leading rows that are byte-identical to the last
       // drawn frame, so the diff can leave the cursor there instead of
-      // travelling to row 0. It is only ever a *prefix* property: a child's
-      // skip counts unchanged rows *inside* that child, which is only true
-      // while every row above it is also unchanged. Once a child is dirty the
-      // prefix is over — the old code kept accumulating after that point,
-      // claiming rows as identical that had in fact shifted down; the diff
-      // then over-cleared and repainted only a prefix, so rows appended or
-      // settled mid-frame never reached the screen.
-      if (!dirty && result.skip) skip += result.skip + (haveGap ? 1 : 0);
+      // travelling to row 0. It is a *prefix* property: a child's skip counts
+      // unchanged rows *inside* that child, which is only meaningful while
+      // every row above it is also unchanged. Accumulate only while nothing
+      // above has gone dirty, and only add the gap row when this child is
+      // fully unchanged — a dirty child's gap sits below its first changed
+      // row, so it can never join the unchanged prefix.
+      if (!dirty && result.skip) skip += result.skip + (haveGap && !result.dirty ? 1 : 0);
       dirty ||= result.dirty;
     });
     //this.log(`${this.name}: done rendering, ${lines.length} lines, skip ${skip}, dirty ${dirty}`);

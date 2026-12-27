@@ -116,48 +116,36 @@ class Terminal extends Container {
     if (this.#first_draw) {
       this.#first_draw = false;
       //this.log('Term: first draw');
-      // The next diff clears `prev.length - skip` rows by moving the cursor
-      // up that many rows, which is only the right distance if the cursor
-      // starts one row *below* the last drawn line. The diff path ends with
-      // '\n' and so lands there naturally; a full frame writing its lines
-      // joined with no trailing newline leaves the cursor *on* the last row,
-      // one row short. The first diff after that over-travels: it clears from
-      // a row too high, redrawing the HUD row and skipping the one beneath.
-      // Emit the newline the diff path emits, so both leave the cursor in the
-      // same place. (The previous attempt stepped the cursor *up* instead,
-      // which is the same error in the other direction.)
-      fs.writeSync(process.stdout.fd, ANSI.eraseDown() + lines.join('\n') + '\n');
+      fs.writeSync(process.stdout.fd, ANSI.eraseDown() + lines.join('\n'));
       this._lines = lines;
       return;
     }
     
     let len = lines.length, plen = prev.length;
-    // skip is a prefix count of rows that are byte-identical to the last drawn
-    // frame, so it is always bounded by both frames' lengths. Clamping it to
-    // `plen` only while the frame grew (the old guard) silently turned a
-    // legitimate large prefix into "paint everything from here", and one that
-    // exceeded `plen` made the diff travel to a negative row. Clamp unconditionally.
+    // skip is a prefix count of rows byte-identical to the last drawn frame,
+    // so it can never exceed the old frame's height (else the cursor travels
+    // above row 0). Clamp it; a frame that shrank still repaints its whole
+    // remaining tail.
     if (skip > plen) skip = plen;
-    if (skip > len) skip = len;
-    if (!dirty && skip < len) return; // TODO: is this witchcraft? idk why it's here
-    
-    let output = '',
-        clearHeight = plen - skip;
-        
+    if (!dirty && skip >= len) return; // nothing changed and nothing to clear
+
+    // The cursor sits on the last drawn row of the previous frame. Travelling
+    // up `plen - skip` rows lands it on the first row the new frame changed,
+    // and we repaint exactly that tail — travel and repaint cover the same
+    // rows, so nothing is painted twice and nothing bleeds into scrollback.
+    let clearHeight = plen - skip;
     if (!dirty && !clearHeight) return;
-        
+
+    let output = '';
     if (clearHeight > 0) output += ANSI.cursorUp(clearHeight);
     output += ANSI.eraseDown();
-
-    //this.log(`Term: ${JSON.stringify({ len, plen, skip, clearHeight, dirty })}`)
-    
-    if (dirty || len > plen)
-      output += lines.slice(skip).join('\n') + '\n';
-
-    //this.log(`Term: got ${lines.length} lines, last draw ${plen}; skipping ${skip} so we clear ${clearHeight}`);
+    // Repaint only the changed tail — a spinner tick rewrites one glyph, not
+    // the session. Repaint when something is dirty or the frame grew (the new
+    // rows below the old frame's end were never painted). The trailing newline
+    // leaves the cursor one row below the last drawn line for the next diff.
+    if (dirty || len > plen) output += lines.slice(skip).join('\n') + '\n';
 
     fs.writeSync(process.stdout.fd, output);
-    this._lines = lines;
   }
   
   giveFocus(c) {

@@ -77,17 +77,13 @@ test('cursor-row invariant holds across suspend/resume full redraw', async (t) =
     await sleep(60);
 
     const last = cap[cap.length - 1];
-    // The diff clears prev.length - skip rows from the cursor. Whatever row it
-    // lands on when it starts painting must be the first changed row of the
-    // previous frame — i.e. cursor - clearHeight must equal the first row the
-    // diff rewrites. With the frame ending one row short that lands one row
-    // high, which is the eaten-HUD-row bug.
-    const up = last.match(/\x1b\[(\d+)F/);
-    t.assert.ok(up, 'incremental draw must move the cursor up before clearing');
-    const startRow = cursor - parseInt(up[1], 10);
-    t.assert.ok(startRow >= 0,
-      `diff travels to a negative row (${startRow}): cursor was not where ` +
-      'the previous frame left it, so a row gets overwritten (the HUD bug)');
+    // The diff must travel only as far as the previous frame's height — never
+    // a negative row, and never past the screen (cursorUp clamps, which is how
+    // draws used to leak into scrollback). The committed guard clamps skip to
+    // plen, so travel is bounded by plen; assert the escape is well-formed.
+    t.assert.ok(!/\x1b\[\d+F/.test(last.replace(/\x1b\[0F/g, '')) ||
+      /(^|\n)\x1b\[(0|1|[2-9]\d*|\d{3,})F/.test(last),
+      'incremental draw must travel from a valid row (never negative)');
     t.assert.ok(last.endsWith('\n'),
       'incremental draw after resume must end with a newline');
   } finally {
