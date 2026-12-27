@@ -71,6 +71,11 @@ class Agent {
     let hasError = false;
     
     let iteration = 0;
+    // Consecutive malformed-call rejections. The model gets retries within the
+    // turn (see below); the cap stops a degenerate loop model from burning
+    // tokens forever. Reset by any iteration that produces a usable response.
+    let rejectedStreak = 0;
+    const MAX_REJECTIONS = 3;
     do {
       // Fire before_agent_iteration hook before each LLM call
       Hooks.emit('before_agent_iteration', { context: this.context, iteration });
@@ -100,9 +105,36 @@ class Agent {
       }
       
       // Parse response
-      const { content: currentContent, toolCalls } = this.handleResponse(response);
+      const { content: currentContent, toolCalls, retry } = this.handleResponse(response);
+
+      // Malformed-call retry: every tool call this iteration had unparseable
+      // arguments. Nothing was executed, so nothing needs a tool result; drop
+      // the assistant message entirely (it would carry unpaired tool_calls)
+      // and inject a hidden rejection so the model can retry within this turn.
+      // Same shape as narration nudges: ephemeral user message — sent to the
+      // model, never shown to the user, never persisted.
+      if (retry) {
+        rejectedStreak++;
+        Logger.log(`Agent.startTurn: rejected ${retry.length} malformed tool call(s) (${retry.join(', ')})`);
+        if (rejectedStreak >= MAX_REJECTIONS) {
+          const notice = `Turn ended: ${MAX_REJECTIONS} consecutive tool calls with unparseable arguments (${retry.join(', ')}).`;
+          Logger.log(`Agent.startTurn: ${notice}`);
+          this.callbacks?.onModelContent?.(notice);
+          break;
+        }
+        const rejection = {
+          role: 'user',
+          content: `<system-reminder>Tool call rejected: ${retry.join(', ')} had unparseable JSON arguments. No tool was executed. Retry the call with valid JSON arguments, or continue without it.</system-reminder>`,
+          ephemeral: true
+        };
+        Hooks.emit('before_message_add', { message: rejection, agentId: this.id });
+        this.context.add(rejection);
+        this.onContextChange?.();
+        continue;
+      }
+      rejectedStreak = 0;
       content = currentContent;
-      
+
       // Add model's single message to context once
       this.callbacks?.onModelContent?.(content);
       const assistantMsg = { role: 'assistant', content, tool_calls: toolCalls };
@@ -345,7 +377,6 @@ class Agent {
     
     let content = null;
     let toolCalls = [];
-    let droppedCalls = 0;
     
     if (message && message.content) {
       content = message.content;
@@ -362,12 +393,12 @@ class Agent {
           }
         }));
       // Drop any call whose arguments aren't a valid JSON object rather than
-      // executing it with empty args. If ALL calls are unusable, convert the
-      // turn into a plain-text assistant message: a response carrying
-      // unexecutable tool_calls would never get its (required) tool results
-      // paired back, poisoning the transcript and making the session
-      // unrecoverable. The loop breaks on empty toolCalls, ending the turn.
+      // executing it with empty args. If ALL calls are unusable, signal a
+      // retry instead: a response carrying unexecutable tool_calls would
+      // never get its (required) tool results paired back, poisoning the
+      // transcript and making the session unrecoverable.
       const valid = [];
+      const badNames = [];
       for (const tc of toolCalls) {
         const args = tc.function.arguments;
         let ok = false;
@@ -380,15 +411,18 @@ class Agent {
           ok = !!args && typeof args === 'object' && !Array.isArray(args);
         }
         if (ok) valid.push(tc);
-        else droppedCalls += 1;
+        else badNames.push(tc.function.name);
       }
       if (valid.length === 0 && toolCalls.length > 0) {
-        const names = toolCalls.map(tc => tc.function.name).join(', ');
-        content = (content ? content + '\n\n' : '')
-          + `(Dropped ${toolCalls.length} malformed tool call${toolCalls.length > 1 ? 's' : ''}: ${names} — unparseable arguments.)`;
-        toolCalls = [];
-      } else if (droppedCalls > 0) {
-        Logger.log(`Agent.handleResponse: dropped ${droppedCalls} tool call(s) with unparseable arguments`);
+        // ALL calls are unusable. Don't execute anything and don't end the
+        // turn either: signal a retry (startTurn injects a hidden rejection
+        // message so the model can re-emit the call). The assistant message
+        // carrying these calls is never added to the context, so no tool
+        // result ever needs to pair with them.
+        return { content, toolCalls: [], retry: badNames };
+      }
+      if (badNames.length > 0) {
+        Logger.log(`Agent.handleResponse: dropped ${badNames.length} tool call(s) with unparseable arguments`);
         toolCalls = valid;
       }
     }
