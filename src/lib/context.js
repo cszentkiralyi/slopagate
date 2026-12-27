@@ -44,6 +44,10 @@ const CONTEXT_CONFIGS = {
     layers: {
       chat_score: { threshold: 0.25, saturation: 0.7 },
       tool_error: { ttl: 0, hint_ttl: 3, user_turns: 0 }, // "hint"-type errors get more TTL
+      // ttl: 0 culls everything but the current turn (see tool_age); the
+      // layer is left at 0 here because medium has always relied on
+      // tool_length/tool_total for trimming — enabling it would change
+      // culling behavior for existing users, not just fix a bug.
       tool_age: { ttl: 0, user_turns: 0 },
       tool_length: { user_turns: 0, max: (1 / 10) },
       tool_total: { max: (1 / 2) },

@@ -64,7 +64,7 @@ test('large ttl keeps everything', (t) => {
   assert.strictEqual(messages[2].content, 'R2');
 });
 
-test('ttl 0 disables culling (no-op)', (t) => {
+test('ttl 0 culls every tool result (maximum culling, not disabled)', (t) => {
   const messages = [
     mkTool('fetchData', 'R0'),
     mkTool('fetchData', 'R1'),
@@ -72,12 +72,15 @@ test('ttl 0 disables culling (no-op)', (t) => {
 
   const result = tool_age({ messages: [...messages], config: { ttl: 0 } });
 
-  assert.strictEqual(result, undefined);
-  assert.strictEqual(messages[0].content, 'R0');
-  assert.strictEqual(messages[1].content, 'R1');
+  // ttl: 0 means "keep nothing old" — every result is placeholdered.
+  assert.ok(result);
+  assert.strictEqual(result.messages.length, 2);
+  assert.strictEqual(result.messages[0].content, PLACEHOLDER);
+  assert.strictEqual(result.messages[1].content, PLACEHOLDER);
+  assert.strictEqual(messages[0].content, 'R0'); // inputs never mutated
 });
 
-test('missing or falsy config is a no-op', (t) => {
+test('missing or unset config is a no-op (ttl == null disables)', (t) => {
   const messages = [ mkTool('fetchData', 'R0') ];
 
   assert.strictEqual(tool_age({ messages: [...messages] }), undefined);

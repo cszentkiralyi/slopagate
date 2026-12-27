@@ -5,11 +5,12 @@ const PLACEHOLDER = 'Old tool result content cleared';
 // Keeps the newest `config.ttl` tool results (counted per tool name,
 // iterating backwards from the end). Older tool results are replaced
 // IN PLACE with a placeholder so tool_call_id pairing with the
-// preceding assistant message is preserved. `ttl: 0` (or any falsy
-// value) disables culling entirely.
+// preceding assistant message is preserved. `ttl: 0` culls ALL tool
+// results (keep nothing — maximum culling, which is what an aggressive
+// or emergency compaction wants); only `ttl == null` (unset) disables.
 const tool_age = ({ messages, config }) => {
   const ttl = config && config.ttl;
-  if (!ttl) return;
+  if (ttl == null) return;
 
   // Walk backwards counting per-tool occurrences; any tool message whose
   // count exceeds ttl gets culled. Keep the message (with placeholder) so
