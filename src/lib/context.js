@@ -121,8 +121,8 @@ class Context {
   get estimates() {
     let ret = {
       context_window: this.config.get('context_window'),
-      system_prompt: Context.estimate(this.system_prompt),
-      messages: Context.estimate(Context.transcript(this.messages)),
+      system_prompt: Context.estimate(this.system_prompt) + this.toolsEstimate,
+      messages: Context.wireEstimate(this.messages),
       reserved: this.budget.reserved || 0
     };
     ret.total = ret.system_prompt + ret.messages + ret.reserved;
@@ -161,11 +161,20 @@ class Context {
     this.aggression_level = aggression;
     this.system_prompt = options.system_prompt || '';
     this.messages = options.messages ? [ ...options.messages ] : [];
+    // Tool specs ship with every request (agent.js sends `tools`), so their
+    // token cost belongs with the system prompt in saturation math.
+    this.tools = options.tools || [];
     if (this.messages.length)
-      this.#messageEstimate = Context.estimate(Context.transcript(this.messages));
+      this.#messageEstimate = Context.wireEstimate(this.messages);
     this.budget = this.getBudget(options.budget);
     this.layer_config = options.layer_config || {};
     this.#appendOnly = options.appendOnly ?? false;
+  }
+
+  get toolsEstimate() {
+    return this.tools && this.tools.length
+      ? Context.estimate(JSON.stringify(this.tools.map(t => t.spec || t)))
+      : 0;
   }
 
   /**
@@ -221,7 +230,7 @@ class Context {
         msg.tokenCount = Context.estimate(msg.content);
       }
     }
-    this.#messageEstimate += Context.estimate(Context.transcript(messages));
+    this.#messageEstimate += Context.wireEstimate(messages);
     this.messages.push(...messages);
   }
   
@@ -257,7 +266,7 @@ class Context {
         if (arg.config.disable) continue;
         // Recompute saturation after each layer so later layers see the
         // effect of earlier ones instead of a stale pre-compaction number.
-        saturation = (Context.estimate(Context.transcript(arg.messages))
+        saturation = (Context.wireEstimate(arg.messages)
           + (this.budget.reserved || 0)) / this.config.get('context_window');
         if (hysteresis && saturation <= low_watermark) break; // enough — stop before further prefix rewrites
         if (saturation < (arg.config.saturation || 0)) continue;
@@ -322,6 +331,7 @@ class Context {
       config: opts.config || this.config,
       system_prompt: opts.system_prompt || this.system_prompt,
       messages: [ ...(opts.messages || this.messages) ],
+      tools: this.tools,
       budget: opts.budget || this.budget,
       layer_config: opts.layer_config || this.layer_config
     });
@@ -339,6 +349,7 @@ class Context {
       config: this.config,
       system_prompt: this.system_prompt,
       messages: [ ...(this.messages) ],
+      tools: this.tools,
       budget: this.budget,
       layer_config: this.layer_config
     });
@@ -350,8 +361,8 @@ class Context {
         config = CONTEXT_CONFIGS[this.aggression_level],
         bname;
     
-    // Calculate reserved tokens (system_prompt + generation_buffer + verbatim_messages)
-    const systemPromptTokens = Context.estimate(this.system_prompt);
+    // Calculate reserved tokens (system_prompt + tools schema + generation_buffer + verbatim_messages)
+    const systemPromptTokens = Context.estimate(this.system_prompt) + this.toolsEstimate;
     const generationBuffer = this.aggression_level === 'medium' ? 256 : 
                            (this.aggression_level === 'high' || this.aggression_level === 'xhigh') ? 512 : 0;
     
@@ -403,6 +414,25 @@ class Context {
   static transcript(ms) {
     if (!ms || !ms.length) return '';
     return ms.map(m => `${m.role}: ${m.content}`).join('\n');
+  }
+  // The fields that actually ship to the endpoint (kept in sync with
+  // Agent's API_MESSAGE_KEYS whitelist). transcript() is a human-readable
+  // join for summarization/export — it drops tool_calls and framing, so it
+  // must never be used for token estimation.
+  static WIRE_KEYS = ['role', 'content', 'tool_calls', 'tool_name', 'reasoning_content', 'tool_call_id'];
+  static wireMessage(m) {
+    const out = {};
+    for (const key of Context.WIRE_KEYS) {
+      if (m[key] !== undefined) out[key] = m[key];
+    }
+    return out;
+  }
+  // Token estimate of the actual API payload for these messages: the wire
+  // projection (including tool_calls JSON and framing), which is what the
+  // model's tokenizer sees.
+  static wireEstimate(ms) {
+    if (!ms || !ms.length) return 0;
+    return ms.reduce((sum, m) => sum + Context.estimate(JSON.stringify(Context.wireMessage(m))), 0);
   }
   static aggressionLevel(ctx_win) {
     const levels = Object.entries(CONTEXT_CONFIGS)

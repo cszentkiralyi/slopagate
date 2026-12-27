@@ -1163,15 +1163,8 @@ class Harness {
   }
   
   estimateHistoryTokens() {
-    return this.session.history.reduce((m, entry) => {
-      if (entry.content) {
-        m += Context.estimate(`${entry.role}: ${entry.content}`);
-      }
-      if (entry.tool_calls) {
-        m += Context.estimate(JSON.stringify(entry.tool_calls));
-      }
-      return m
-    }, 0);
+    // Use the same wire projection the endpoint sees, not the transcript.
+    return Context.wireEstimate(this.session.history);
   }
 }
 

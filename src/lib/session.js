@@ -32,6 +32,7 @@ class Session {
     
     this.#masterContext = new Context({
       config: this.config,
+      tools: this.tools,
       appendOnly: true
     });
     
