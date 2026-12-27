@@ -19,7 +19,7 @@ class Terminal extends Container {
   get last_draw() { return this.#last_draw };
   set last_draw(v) { this.#last_draw = v };
   
-  static DRAW_FPS = 60;
+  static DRAW_FPS = 30; //60;
   static DRAW_GAP_MS = 1000 / this.DRAW_FPS;
   
   constructor(props) {
@@ -127,7 +127,7 @@ class Terminal extends Container {
     // above row 0, or the repaint starts above rows that never existed).
     if (skip > plen) skip = plen;
     if (skip > len) skip = len;
-    if (!dirty && skip >= len) return; // nothing changed and nothing to clear
+    if (!dirty && len >= plen && skip >= len) return; // nothing changed and nothing to clear
 
     // The cursor sits on the last drawn row of the previous frame. Travelling
     // up `plen - skip` rows lands it on the first row the new frame changed,
