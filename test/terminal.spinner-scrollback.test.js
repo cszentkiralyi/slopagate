@@ -43,8 +43,8 @@ const paintedRows = (frames) => {
     const segs = String(f).split('\n');
     for (let i = 0; i < segs.length; i++) {
       let seg = segs[i];
-      const up = seg.match(/^\r\x1b\[(\d+)A/);
-      if (up) { row = Math.max(0, row - parseInt(up[1], 10)); seg = seg.replace(/^\r\x1b\[\d+A/, ''); }
+      const up = seg.match(/^\x1b\[(\d+)F/);
+      if (up) { row = Math.max(0, row - parseInt(up[1], 10)); seg = seg.replace(/^\x1b\[\d+F/, ''); }
       seg = seg.replace(/^\x1b\[0J/, '');
       // A newline advances the cursor; the final segment after a trailing
       // newline is empty and only advances the cursor (no paint).
