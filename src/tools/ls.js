@@ -9,8 +9,8 @@ const Tool = require('./tool.js');
 
 class LsTool extends Tool {
   name = 'Glob';
-  nounPlural = 'patterns';
-  nounSingular = 'pattern';
+  nounPlural = 'paths';
+  nounSingular = 'path';
   description = 'List files and folders in a glob.';
   ttl = 2;
   readonly =  true;

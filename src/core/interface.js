@@ -199,7 +199,14 @@ class Interface {
     // util.formatTurnEnd — the same string the live line used, and the same one
     // the scroller renders — so both paths land on one TUI.Text.
     if (role === 'turn_end') {
-      return new TUI.Text({ id, role, content: content || formatTurnEnd(turnEnd || {}).msg });
+      // Same alignment as model messages: live boundaries render as tool
+      // messages under the spinner, so replays must carry the same indent.
+      return new TUI.Text({
+        id, role,
+        content: content || formatTurnEnd(turnEnd || {}).msg,
+        align: true,
+        padding: { left: 2 }
+      });
     }
     if (role === 'startup') {
       return new TUI.Text({ id, role, content, fg: 'gray' });

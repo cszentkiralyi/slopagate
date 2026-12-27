@@ -902,6 +902,13 @@ class Program {
             await this.harness.command(cmd, argstr);
           } else {
             Events.emit('user:message', { message: input });
+            // Hand the phrase to the Harness before the turn runs so the
+            // stored marker keeps the exact wording the spinner showed —
+            // replaying it must not depend on the turn:user listener being
+            // the one to save it first.
+            if (this.#modelTurnSpinner) {
+              this.harness.setTurnPhrase(this.#currentSpinnerPhrase?.past ?? null);
+            }
             this.interface.addMessage({
               role: 'user',
               content: this.input_modes.find(m => m.name === inst.mode).prompt + input
