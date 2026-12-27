@@ -55,7 +55,7 @@ test('cursor-row invariant holds across suspend/resume full redraw', async (t) =
     const rowsOf = (s) => s.split('\n').length - (s.endsWith('\n') ? 1 : 0);
     const applyCursor = (s, row) => {
       let r = row;
-      const up = s.match(/\x1b\[(\d+)F/);
+      const up = s.match(/\r\x1b\[(\d+)A/); // CUU: \r then up n rows
       if (up) r -= parseInt(up[1], 10);
       // Count the rows the payload writes: newlines advance, and a frame whose
       // last line lacks a newline still occupies its row.
@@ -66,7 +66,7 @@ test('cursor-row invariant holds across suspend/resume full redraw', async (t) =
     const full = cap[cap.length - 1];
     // The frame is written from the top of the screen; after it the cursor
     // must be at frameLength, i.e. one row past the last drawn row.
-    const fullRows = rowsOf(full) ;
+    const fullRows = rowsOf(full);
     let cursor = applyCursor(full, 0);
     t.assert.equal(cursor, fullRows,
       'full frame must leave the cursor one row below its last drawn line');
@@ -78,12 +78,11 @@ test('cursor-row invariant holds across suspend/resume full redraw', async (t) =
 
     const last = cap[cap.length - 1];
     // The diff must travel only as far as the previous frame's height — never
-    // a negative row, and never past the screen (cursorUp clamps, which is how
-    // draws used to leak into scrollback). The committed guard clamps skip to
-    // plen, so travel is bounded by plen; assert the escape is well-formed.
-    t.assert.ok(!/\x1b\[\d+F/.test(last.replace(/\x1b\[0F/g, '')) ||
-      /(^|\n)\x1b\[(0|1|[2-9]\d*|\d{3,})F/.test(last),
-      'incremental draw must travel from a valid row (never negative)');
+    // a negative row, and never past the screen. The committed guard clamps
+    // skip to plen, so travel is bounded by plen; assert the escape is
+    // well-formed (CUU: \r\x1b[nA, never the old CHA \x1b[nF).
+    t.assert.ok(!/\x1b\[\d+F/.test(last),
+      'incremental draw must use CUU, not CHA');
     t.assert.ok(last.endsWith('\n'),
       'incremental draw after resume must end with a newline');
   } finally {

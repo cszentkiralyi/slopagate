@@ -123,10 +123,10 @@ class Terminal extends Container {
     
     let len = lines.length, plen = prev.length;
     // skip is a prefix count of rows byte-identical to the last drawn frame,
-    // so it can never exceed the old frame's height (else the cursor travels
-    // above row 0). Clamp it; a frame that shrank still repaints its whole
-    // remaining tail.
+    // so it can never exceed either frame's height (else the cursor travels
+    // above row 0, or the repaint starts above rows that never existed).
     if (skip > plen) skip = plen;
+    if (skip > len) skip = len;
     if (!dirty && skip >= len) return; // nothing changed and nothing to clear
 
     // The cursor sits on the last drawn row of the previous frame. Travelling

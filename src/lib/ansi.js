@@ -96,8 +96,9 @@ class ANSI {
   
   static cursorUp(n) {
     if (n == 0) return '\r';
-    // Move to the beginning of the line, then up n lines
-    return `\x1B[${n}F`;
+    // Move to the beginning of the line, then up n lines. CUU is \x1B[nA;
+    // \x1B[nF is CHA (column n of the current line) and doesn't move up at all.
+    return `\r\x1B[${n}A`;
   }
   static cursorHoriz(n) {
     if (n == 0) return '';

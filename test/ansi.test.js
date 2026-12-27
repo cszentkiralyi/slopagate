@@ -81,8 +81,9 @@ test('showCursor outputs show code', (t) => {
 
 // ===== Cursor Movement Tests =====
 test('cursorUp moves cursor up', (t) => {
-  t.assert.equal(ANSI.cursorUp(1), '\x1B[1F');
-  t.assert.equal(ANSI.cursorUp(5), '\x1B[5F');
+  // \r returns to column 0; CUU is \x1B[nA (\x1B[nF is CHA — same line, wrong column)
+  t.assert.equal(ANSI.cursorUp(1), '\r\x1B[1A');
+  t.assert.equal(ANSI.cursorUp(5), '\r\x1B[5A');
 });
 
 test('cursorUp with n=0 returns carriage return', (t) => {

@@ -37,12 +37,19 @@ const paintedRows = (frames) => {
   const rows = [];
   let row = 0;
   for (const f of frames) {
-    for (const seg of String(f).split('\n')) {
-      const up = seg.match(/^\x1b\[(\d+)F/);
-      if (up) row -= parseInt(up[1], 10);
-      const rest = seg.replace(/^\x1b\[\d+F/, '').replace(/^\x1b\[0J/, '');
-      if (!rest) { row += 1; continue; } // eraseDown only: clear in place, no new row
-      rows[row] = plain(rest);
+    const segs = String(f).split('\n');
+    for (let i = 0; i < segs.length; i++) {
+      let seg = segs[i];
+      // Cursor movement: CUU is \x1b[nA prefixed by \r; the old \x1b[nF was
+      // CHA (column) and never moved the cursor up.
+      const up = seg.match(/^\r\x1b\[(\d+)A/);
+      if (up) { row = Math.max(0, row - parseInt(up[1], 10)); seg = seg.replace(/^\r\x1b\[\d+A/, ''); }
+      seg = seg.replace(/^\x1b\[0J/, '');
+      // A newline advances the cursor; the final empty segment after a
+      // trailing newline only advances the cursor (no paint).
+      if (seg === '' && i < segs.length - 1) { row += 1; continue; }
+      if (seg === '') continue;
+      rows[row] = plain(seg);
       row += 1;
     }
   }
