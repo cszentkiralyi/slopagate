@@ -123,8 +123,36 @@ class Text extends Component {
             currentLine = '';
             if (fill) currentLine += ANSI.eraseLine();
             if (leftPad || alignX) currentLine += ANSI.cursorHoriz(leftPad + alignX);
-            currentLine += word;
-            currentLen = ANSI.measure(currentLine);
+            // A token that can never fit on a row of its own (a long bash
+            // command, a URL) has to be split across rows, the same way the
+            // terminal wraps it. Emitting it as one row makes us count a
+            // logical line the diff's cursor math then under-counts: the
+            // terminal soft-wrapped it, we "re-rendered" it, and only moved
+            // up one row less than we painted — leaving stale frames in the
+            // scrollback.
+            let start = 0;
+            if (len + rightPad > width) {
+              while (start < word.length) {
+                let chunk = '';
+                while (start < word.length && ANSI.measure(chunk + word[start]) <= width - rightPad) {
+                  chunk += word[start++];
+                }
+                if (start < word.length) {
+                  // flush what we have and start the next row; don't let the
+                  // chunk itself trigger another flush below
+                  lines.push(currentLine + chunk);
+                  currentLine = '';
+                  if (fill) currentLine += ANSI.eraseLine();
+                  if (leftPad || alignX) currentLine += ANSI.cursorHoriz(leftPad + alignX);
+                } else {
+                  currentLine += chunk;
+                }
+              }
+              currentLen = ANSI.measure(currentLine);
+            } else {
+              currentLine += word;
+              currentLen = ANSI.measure(currentLine);
+            }
           }
         });
         if (ANSI.measure(currentLine)) finishLine();

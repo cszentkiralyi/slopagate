@@ -92,6 +92,23 @@ test('Text.fit handles multi-digit list markers with hanging indent', (t) => {
   }
 });
 
+test('Text.fit splits tokens longer than the width instead of emitting one giant row', (t) => {
+  // Permission-prompt style: a spaceless bash command that can never fit a
+  // row. The terminal soft-wraps such a line, so we must wrap it too — a
+  // single logical row the diff then under-counts leaves stale frames in
+  // the scrollback.
+  const msg = 'Allow tool use? Bash(' + 'x'.repeat(200) + '\u2026';
+  const lines = Text.fit(msg, 80, { padding: { left: 1, right: 1 }, forceAlign: false });
+  t.assert.ok(lines.length > 1, `Expected wrapping, got ${lines.length} line(s)`);
+  lines.forEach((line, i) => {
+    const visualWidth = ANSI.measure(line);
+    t.assert.ok(visualWidth <= 80, `Line ${i} visual width ${visualWidth} should be <= 80`);
+  });
+  // Every character of the input survives the split
+  const joined = lines.map(l => l.replaceAll(/\x1b\[[0-9;]*[A-Za-z]/g, '')).join('');
+  t.assert.equal(joined.replaceAll(' ', ''), msg.replaceAll(' ', ''));
+});
+
 test('Text.fit handles bullet list items with hanging indent', (t) => {
   const s = '- Bullet point item with enough text to wrap and verify alignment with the text after the bullet';
   const lines = Text.fit(s, 40, { forceAlign: true, padding: { left: 2 } });
