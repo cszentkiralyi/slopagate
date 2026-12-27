@@ -429,7 +429,7 @@ class SessionManager {
   static sanitizeOrphans(messages) {
     const callIds = new Set();
     const clean = [];
-    for (const msg of messages) {
+    for (let msg of messages) {
       if (msg.role === 'assistant' && Array.isArray(msg.tool_calls)) {
         for (const tc of msg.tool_calls) {
           if (tc && tc.id) callIds.add(tc.id);
