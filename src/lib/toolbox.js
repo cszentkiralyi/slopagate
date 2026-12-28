@@ -1,9 +1,12 @@
 const Events = require('../events.js');
+const Tool = require('../tools/tool.js');
 const { Logger } = require('../util.js');
 
 class Toolbox {
   _handledCalls = new Set();
   _tools = new Map();
+  #registrations = [];
+  #toolCallBound = null;
   #harness = null;
   get tools() { return this._tools; }
   
@@ -16,30 +19,58 @@ class Toolbox {
     if (this._tools.has(tool.name) && this._tools.get(tool.name)) return;
 
     this._tools.set(tool.name, tool);
-    
-    Events.on('tool:call', async ({ id, name, args, temppath, config }) => {
-      //Logger.log(`tool: ${{ id, name, args, temppath }}`);
-      let tool = this.get(name), content;
-      if (tool) {
-        if (this._handledCalls.has(id)) return;
-        this._handledCalls.add(id);
-        try {
-          const message = ({ state, summary, body }) => {
-            Events.emit('tool:message', { callId: id, group: name, state, summary, body, nounPlural: tool.nounPlural, nounSingular: tool.nounSingular });
-          };
-          content = await tool.run(args, { temppath, message, config, harness: this.#harness });
-        } catch (err) {
-          Logger.log(`tool.run error (${name}): ${err.message}`);
-          content = `Error: ${err.message}`;
-        }
-      } else {
-        content = `Error: tool "${name}" not found!`;
-      }
-      Events.emit('tool:response', { id, name, content });
-      this._handledCalls.delete(id);
-    });
+    this.#registrations.push({ name: tool.name });
+
+    // One tool:call listener for the whole toolbox; per-registration tracking
+    // below keeps it orphan-free when tools are unregistered.
+    if (!this.#toolCallBound) {
+      this.#toolCallBound = ({ id, name, args, temppath, config }) => this.#onToolCall({ id, name, args, temppath, config });
+      Events.on('tool:call', this.#toolCallBound);
+    }
   }
-  
+
+  async #onToolCall({ id, name, args, temppath, config }) {
+    let tool = this.get(name), content;
+    if (tool) {
+      if (this._handledCalls.has(id)) return;
+      this._handledCalls.add(id);
+      try {
+        const context = new Tool.ToolContext({
+          temppath,
+          config,
+          harness: this.#harness,
+          message: ({ state, summary, body }) => {
+            Events.emit('tool:message', { callId: id, group: name, state, summary, body, nounPlural: tool.nounPlural, nounSingular: tool.nounSingular });
+          }
+        });
+        content = await tool.run(args, context);
+      } catch (err) {
+        Logger.log(`tool.run error (${name}): ${err.message}`);
+        content = `Error: ${err.message}`;
+      }
+    } else {
+      content = `Error: tool "${name}" not found!`;
+    }
+    Events.emit('tool:response', { id, name, content });
+    this._handledCalls.delete(id);
+  }
+
+  /* Remove a tool. Returns true when a registration was actually removed. */
+  unregister(name) {
+    const idx = this.#registrations.findIndex(r => r.name === name);
+    if (idx < 0) return false;
+    this.#registrations.splice(idx, 1);
+    this._tools.delete(name);
+    return true;
+  }
+
+  /* Drop every registration. Used on session end so a plugin's tools/hook
+   * registrations don't outlive it. */
+  clear() {
+    this._tools.clear();
+    this.#registrations.length = 0;
+  }
+
   all() {
     return Array.from(this._tools.values());
   }
