@@ -152,7 +152,7 @@ class Context {
    * session fingerprints identically.
    */
   fingerprint() {
-    return JSON.stringify(this.messages.map(({ tokenCount, ephemeral, ...rest }) => rest));
+    return JSON.stringify(this.messages.map(({ tokenCount, timestamp, ephemeral, ...rest }) => rest));
   }
   
   constructor(options = {}) {
@@ -233,6 +233,10 @@ class Context {
       if (!('tokenCount' in msg) && msg.content !== undefined) {
         msg.tokenCount = Context.estimate(msg.content);
       }
+      // Stamp when the message entered the context; persists to the session
+      // transcript. `timestamp` isn't a wire key (WIRE_KEYS), so it never
+      // ships to the API.
+      if (msg.timestamp === undefined) msg.timestamp = new Date().toISOString();
     }
     this.#messageEstimate += Context.wireEstimate(messages);
     this.messages.push(...messages);

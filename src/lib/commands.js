@@ -271,9 +271,11 @@ const Commands = [
         harness.emitCommandMessage('Usage: /bug <description>');
         return;
       }
-      const now = new Date();
-      const timestamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      const entry = JSON.stringify({ description, timestamp });
+      const entry = JSON.stringify({
+        description,
+        timestamp: new Date().toISOString(),
+        sessionId: harness.session?.id || null
+      });
       try {
         fs.appendFileSync('./bugs.jsonl', entry + '\n');
       } catch (err) {
