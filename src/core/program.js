@@ -678,7 +678,7 @@ class Program {
     if (memoryLoaded) {
       this.interface.addMessage({
         role: 'startup',
-        content: `Memory files: loaded .slop/memory/MEMORY.md`
+        content: `Memory files: loaded .slopagate/memory/MEMORY.md`
       });
     }
 
