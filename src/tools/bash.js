@@ -198,12 +198,12 @@ class BashTool extends Tool {
     return promise;
   }
 
-  normalize(args) {
+  normalizeFor(args) {
     if (!args || !args.command) return null;
     return [args.command];
   }
 
-  permissions(args) {
+  permissionsFor(args) {
     const { command } = args;
     const parsed = parseBash(command);
     if (parsed.commands.length === 0) return null;

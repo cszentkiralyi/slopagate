@@ -89,9 +89,9 @@ Best practices: call with mode "edit" to set the full list, and "view" to check 
     Hooks.on('before_agent_iteration', this.beforeAgentIteration.bind(this));
   }
 
-  normalize() { return null; }
+  normalizeFor() { return null; }
 
-  permissions(args) {
+  permissionsFor(args) {
     if (args.mode !== 'edit' || !args.content) {
       return null;
     }

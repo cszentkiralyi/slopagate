@@ -24,7 +24,7 @@ class GrepTool extends Tool {
     Object.assign(this, props);
   }
 
-  normalize(args) {
+  normalizeFor(args) {
     if (!args || !args.path || !args.pattern) return null;
     const path = this.simplifyPath(args.path);
     const segments = path.split(/[\/\\]/).filter(Boolean);
@@ -38,7 +38,7 @@ class GrepTool extends Tool {
   }
 
   /* Replay-side twin of handler()'s summary: "pattern in path". */
-  replaySummary(args = {}) {
+  replaySummaryFor(args) {
     const { path, pattern } = args;
     return `${truncate(pattern || '', 50)} in ${this.simplifyPath(path || '.')}`;
   }

@@ -34,7 +34,7 @@ class ReadTool extends Tool {
     Object.assign(this, props);
   }
 
-  normalize(args) {
+  normalizeFor(args) {
     if (!args || !args.file_path) return null;
     const path = this.simplifyPath(args.file_path);
     const segments = path.split(/[\/\\]/).filter(Boolean);
@@ -51,7 +51,7 @@ class ReadTool extends Tool {
 
   /* Replay-side twin of handler()'s summary (path, plus the line range when
    * one was asked for), so a resumed transcript reads like the live call did. */
-  replaySummary(args = {}) {
+  replaySummaryFor(args) {
     let { file_path, start_line, end_line } = args;
     try { start_line = parseInt(start_line, 10) } catch (e) { start_line = null; }
     try { end_line = parseInt(end_line, 10) } catch (e) { end_line = null; }

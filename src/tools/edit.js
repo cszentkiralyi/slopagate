@@ -29,7 +29,7 @@ class EditTool extends Tool {
     Object.assign(this, props);
   }
 
-  normalize(args) {
+  normalizeFor(args) {
     if (!args || !args.file_path || !args.old_str || !args.new_str) return null;
     const path = this.simplifyPath(args.file_path);
     const segments = path.split(/[\/\\]/).filter(Boolean);
@@ -46,7 +46,7 @@ class EditTool extends Tool {
   /* Replay-side twin of handler()'s summary. The live one colors the +/- line
    * counts; whether the file existed is unknowable from the arguments alone, so
    * the replay shows the add count and leaves the removal colored at runtime. */
-  replaySummary(args = {}) {
+  replaySummaryFor(args) {
     const { file_path, old_str, new_str } = args;
     if (!file_path) return '';
     const added = typeof new_str === 'string' ? new_str.split('\n').length : 0;
@@ -115,7 +115,7 @@ class EditTool extends Tool {
     return result;
   }
 
-  permissions(args) {
+  permissionsFor(args) {
     const { file_path } = args;
     let path = this.simplifyPath(file_path);
     // TODO: Should use node:path to split

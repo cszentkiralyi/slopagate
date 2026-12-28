@@ -33,10 +33,10 @@ Best practices: call memory.list() first to avoid duplicates, use memory.read('<
     Object.assign(this, props);
   }
 
-  normalize() { return null; }
+  normalizeFor() { return null; }
 
   /* Replay-side twin of handler()'s summary: the action alone. */
-  replaySummary(args = {}) {
+  replaySummaryFor(args) {
     return args.action || 'unknown';
   }
 

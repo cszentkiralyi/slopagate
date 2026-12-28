@@ -26,7 +26,7 @@ class LsTool extends Tool {
     Object.assign(this, props);
   }
 
-  normalize(args) {
+  normalizeFor(args) {
     let pattern = args.glob || '.';
     // Collapse // to /, trim trailing /, resolve ./
     pattern = pattern.replace(/\/\/+/g, '/').replace(/\/$/, '').replace(/^\.\//, '');
@@ -35,7 +35,7 @@ class LsTool extends Tool {
   }
 
   /* Replay-side twin of handler()'s summary. */
-  replaySummary(args = {}) {
+  replaySummaryFor(args) {
     let pattern = args.glob || '.';
     pattern = pattern.replace(/\/\/+/g, '/').replace(/\/$/, '').replace(/^\.\//, '');
     return this.simplifyPath(pattern || '.');
