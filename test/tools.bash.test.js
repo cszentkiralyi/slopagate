@@ -55,11 +55,11 @@ test('permissionGate: exact patterns unaffected', (t) => {
 });
 
 // ===== permissions() Scope Tests =====
-test('permissions() derives scopes from subcommands', (t) => {
+test('permissions() derives full-word-prefix scopes', (t) => {
   const perms = bashTool.permissions({ command: 'git commit -m "VIBE: thing"' });
   assert.ok(perms && perms.length === 1);
   t.assert.strictEqual(perms[0].scope, 'git commit -m VIBE: thing');
-  t.assert.deepStrictEqual(perms[0].parents, ['git commit *', 'git *']);
+  t.assert.deepStrictEqual(perms[0].parents, ['git commit -m *', 'git commit *', 'git *']);
 });
 
 test('permissions() node flags scope to the flag with narrower parent', (t) => {
@@ -76,7 +76,11 @@ test('permissions() node --test scopes to the flag, not bare node', (t) => {
 });
 
 test('permissions() readonly command with no write redirect skips prompting', (t) => {
-  t.assert.strictEqual(bashTool.permissions({ command: 'echo hello' }), null);
+  const ro = new BashTool();
+  ro.readonly = true;
+  const echoCmd = parseBash('echo hello').commands[0];
+  t.assert.strictEqual(ro.permissionGate(echoCmd), true, 'gate should pass echo* in readonly mode');
+  t.assert.strictEqual(ro.permissions({ command: 'echo hello' }), null);
 });
 
 test('permissions() non-readonly non-compound command scopes to bare command', (t) => {

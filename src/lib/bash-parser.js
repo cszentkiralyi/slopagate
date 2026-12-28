@@ -1,16 +1,5 @@
 'use strict';
 
-const KNOWN_COMPOUNDS = new Set([
-  'git', 'npm', 'docker', 'kubectl', 'yarn', 'pnpm', 'npx', 'bun', 'deno',
-  'cargo', 'go', 'rustc', 'tsc', 'jest', 'mocha', 'vitest', 'eslint',
-  'prettier', 'pip', 'pip3', 'poetry', 'uv', 'bundle', 'mix', 'gradle',
-  'mvn', 'dotnet', 'flutter', 'dart', 'swift', 'xcodebuild', 'pod',
-  'brew', 'apt', 'apt-get', 'yum', 'dnf', 'pacman', 'apk', 'zypper',
-  'rsync', 'scp', 'ssh', 'make', 'cmake', 'meson', 'scons', 'ant',
-  'vite', 'webpack', 'rollup', 'esbuild', 'tailwind', 'postcss',
-  'prisma', 'drizzle', 'typeorm', 'sequelize', 'knex',
-]);
-
 const SEPARATOR_PATTERN = /(&&|\|\||;|\|)/;
 
 // Matches a heredoc operator (<< or <<-) followed by an optional delimiter
@@ -139,13 +128,20 @@ function splitCompound(raw) {
     }
 
     if (ch === '&' || ch === '|' || ch === ';') {
-      if (current.trim()) commands.push(current.trim());
-      current = '';
-      // consume a full separator (&&, ||)
-      if ((ch === '&' || ch === '|') && raw[i + 1] === ch) i++;
+      // A lone & is not a separator: it's redirect sugar (2>&1) or
+      // backgrounding. &&, ||, ;, and | all split commands.
+      const doubled = (ch === '&' || ch === '|') && raw[i + 1] === ch;
+      if (ch === ';' || ch === '|' || doubled) {
+        if (current.trim()) commands.push(current.trim());
+        current = '';
+        if (doubled) i++;
+        i++;
+        // skip whitespace after separator
+        while (i < raw.length && /\s/.test(raw[i])) i++;
+        continue;
+      }
+      current += ch;
       i++;
-      // skip whitespace after separator
-      while (i < raw.length && /\s/.test(raw[i])) i++;
       continue;
     }
 
@@ -157,132 +153,208 @@ function splitCompound(raw) {
   return commands;
 }
 
+// True-ARGV tokenizer: produces one token per shell word.
+//
+// A word ends only at unquoted whitespace. Quoted runs (single, double),
+// command substitutions ($(...) recursing over nested substitutions, and
+// backticks), and heredoc operators+bodies are glued into the surrounding
+// word, so `node -e "some script" --x` yields ['node', '-e', 'some script',
+// '--x'] and `a$(b)c` stays one token. Double-quote escapes are resolved
+// (\" -> ", \\ -> \); single quotes are literal. Redirect ops (>, >>, <)
+// stand alone; dup-redirect sugar like 2>&1 stays one opaque token.
 function tokenize(command) {
   const tokens = [];
   let current = '';
+  let started = false; // current word has at least one character
   let i = 0;
-  let inDollarParen = 0;
-  let inBacktick = false;
+
+  const flush = () => {
+    if (started) tokens.push(current);
+    current = '';
+    started = false;
+  };
+
+  // Capture a balanced $() expression starting at the '$'. Quotes and
+  // nested $() are respected inside (recursion over nested commands).
+  const captureDollarParen = () => {
+    let expr = '$(';
+    i += 2; // skip '$('
+    let depth = 1;
+    let q = null;
+    while (i < command.length && depth > 0) {
+      const ch = command[i];
+      if (q) {
+        expr += ch;
+        if (ch === '\\' && q === '"' && i + 1 < command.length) {
+          expr += command[i + 1];
+          i += 2;
+          continue;
+        }
+        if (ch === q) q = null;
+        i++;
+        continue;
+      }
+      if (ch === '\'' || ch === '"') { q = ch; expr += ch; i++; continue; }
+      if (ch === '\\' && i + 1 < command.length) {
+        expr += ch + command[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === '$' && command[i + 1] === '(') {
+        depth++;
+        expr += '$(';
+        i += 2;
+        continue;
+      }
+      if (ch === ')') {
+        depth--;
+        expr += ')';
+        i++;
+        continue;
+      }
+      expr += ch;
+      i++;
+    }
+    return expr;
+  };
+
+  const captureBackticks = () => {
+    let expr = '`';
+    i++; // skip opening backtick
+    while (i < command.length && command[i] !== '`') {
+      if (command[i] === '\\' && i + 1 < command.length) {
+        expr += command[i] + command[i + 1];
+        i += 2;
+        continue;
+      }
+      expr += command[i];
+      i++;
+    }
+    if (i < command.length) { expr += '`'; i++; }
+    return expr;
+  };
+
+  // Capture a heredoc operator + delimiter + body as one raw chunk.
+  const captureHeredoc = () => {
+    let j = i;
+    let stripTabs = false;
+    if (command[j + 2] === '-') {
+      stripTabs = true;
+      j += 3;
+    } else {
+      j += 2;
+    }
+    // Skip whitespace after the operator.
+    while (j < command.length && /\s/.test(command[j])) j++;
+    // Read the delimiter (optionally quoted).
+    let quote = '';
+    if (command[j] === "'" || command[j] === '"') {
+      quote = command[j];
+      j++;
+    }
+    let delimiter = '';
+    while (j < command.length && command[j] !== quote && !/\s/.test(command[j])) {
+      delimiter += command[j];
+      j++;
+    }
+    if (quote) j++; // skip closing quote
+    // Find the terminator line.
+    let end = j;
+    while (end < command.length) {
+      let lineStart = end;
+      if (stripTabs) {
+        while (lineStart < command.length && command[lineStart] === '\t') lineStart++;
+      }
+      if (command.slice(lineStart, lineStart + delimiter.length) === delimiter) {
+        const after = lineStart + delimiter.length;
+        if (isHeredocTerminatorEnd(command, after)) {
+          end = after;
+          break;
+        }
+      }
+      const nl = command.indexOf('\n', end);
+      if (nl === -1) {
+        end = command.length;
+        break;
+      }
+      end = nl + 1;
+    }
+    const text = command.slice(i, end);
+    i = end;
+    return text;
+  };
 
   while (i < command.length) {
     const ch = command[i];
 
-    // Handle $() nesting
-    if (ch === '$' && command[i + 1] === '(' && inDollarParen === 0 && !inBacktick) {
-      // Save current token if any
-      if (current) {
-        tokens.push(current);
-        current = '';
-      }
-      // Capture the whole $() expression
-      let depth = 0;
-      let expr = '$(';
-      i += 2;
-      depth = 1;
-      while (i < command.length && depth > 0) {
-        if (command[i] === '$' && command[i + 1] === '(') {
-          expr += '$(';
-          depth++;
-          i += 2;
-        } else if (command[i] === ')') {
-          depth--;
-          if (depth === 0) {
-            expr += ')';
-            i++;
-          } else {
-            expr += ')';
-            i++;
-          }
-        } else {
-          expr += command[i];
-          i++;
-        }
-      }
-      tokens.push(expr);
-      continue;
-    }
-
-    // Handle backtick interpolation
-    if (ch === '`' && !inDollarParen) {
-      if (current) {
-        tokens.push(current);
-        current = '';
-      }
-      let expr = '`';
+    // Redirect operators stand alone as tokens. A '>' or '<' that directly
+    // follows a digit is dup-redirect sugar (2>&1, <&-): glue it into the
+    // current word so it stays one opaque token.
+    if ((ch === '>' || ch === '<') && /[\d-]/.test(current)) {
+      current += ch;
       i++;
-      while (i < command.length && command[i] !== '`') {
-        expr += command[i];
+      if (command[i] === ch) { current += command[i]; i++; }
+      if (command[i] === '&') {
+        current += '&';
         i++;
+        while (i < command.length && /[\d-]/.test(command[i])) { current += command[i]; i++; }
       }
-      if (i < command.length) {
-        expr += '`';
-        i++;
-      }
-      tokens.push(expr);
+      started = true;
       continue;
     }
 
-    // Handle heredoc operators (<< and <<-) as a single opaque token so the
-    // embedded newlines in the heredoc body do not split the token.
-    if (ch === '<' && command[i + 1] === '<') {
-      if (current) {
-        tokens.push(current);
-        current = '';
+    // Redirect operators stand alone as tokens.
+    if (ch === '>' || ch === '<') {
+      if (command[i + 1] === '<') {
+        // Heredoc: operator + delimiter + body is one token.
+        flush();
+        current = captureHeredoc();
+        started = true;
+        flush();
+        continue;
       }
-      let j = i;
-      let stripTabs = false;
-      if (command[j + 2] === '-') {
-        stripTabs = true;
-        j += 3;
-      } else {
-        j += 2;
+      flush();
+      let op = ch;
+      if (command[i + 1] === ch && command[i + 2] !== '>') { op += ch; i += 2; }
+      else i += 1;
+      // dup-redirect sugar: >&N, <&N, <&- stays one opaque token.
+      if (command[i] === '&') {
+        op += '&';
+        i++;
+        while (i < command.length && /[\d-]/.test(command[i])) { op += command[i]; i++; }
       }
-      // Skip whitespace after the operator.
-      while (j < command.length && /\s/.test(command[j])) j++;
-      // Read the delimiter (optionally quoted).
-      let quote = '';
-      if (command[j] === "'" || command[j] === '"') {
-        quote = command[j];
-        j++;
-      }
-      let delimiter = '';
-      while (j < command.length && command[j] !== quote && !/\s/.test(command[j])) {
-        delimiter += command[j];
-        j++;
-      }
-      if (quote) j++; // skip closing quote
-      // Find the terminator line.
-      let end = j;
-      while (end < command.length) {
-        let lineStart = end;
-        if (stripTabs) {
-          while (lineStart < command.length && command[lineStart] === '\t') lineStart++;
-        }
-        if (command.slice(lineStart, lineStart + delimiter.length) === delimiter) {
-          const after = lineStart + delimiter.length;
-          if (isHeredocTerminatorEnd(command, after)) {
-            end = after;
-            break;
-          }
-        }
-        const nl = command.indexOf('\n', end);
-        if (nl === -1) {
-          end = command.length;
-          break;
-        }
-        end = nl + 1;
-      }
-      tokens.push(command.slice(i, end));
-      i = end;
+      current = op;
+      started = true;
+      flush();
       continue;
     }
 
-    // Handle double quotes
-    if (ch === '"' && inDollarParen === 0 && !inBacktick) {
+    // Whitespace ends a word.
+    if (/\s/.test(ch)) {
+      flush();
+      i++;
+      continue;
+    }
+
+    // $() command substitution (recurses over nested substitutions).
+    if (ch === '$' && command[i + 1] === '(') {
+      current += captureDollarParen();
+      started = true;
+      continue;
+    }
+
+    // Backtick interpolation.
+    if (ch === '`') {
+      current += captureBackticks();
+      started = true;
+      continue;
+    }
+
+    // Double quotes: resolve escapes, glue into the current word.
+    if (ch === '"') {
       i++;
       while (i < command.length && command[i] !== '"') {
-        if (command[i] === '\\' && i + 1 < command.length && (command[i + 1] === '"' || command[i + 1] === '\\')) {
-          // Unescape: \" becomes ", \\ becomes \
+        if (command[i] === '\\' && i + 1 < command.length && '"\\$`'.includes(command[i + 1])) {
           current += command[i + 1];
           i += 2;
         } else {
@@ -291,48 +363,38 @@ function tokenize(command) {
         }
       }
       if (i < command.length) i++; // skip closing "
+      started = true;
       continue;
     }
 
-    // Handle single quotes
-    if (ch === "'" && inDollarParen === 0 && !inBacktick) {
+    // Single quotes: literal, glue into the current word.
+    if (ch === "'") {
       i++;
       while (i < command.length && command[i] !== "'") {
         current += command[i];
         i++;
       }
       if (i < command.length) i++; // skip closing '
+      started = true;
       continue;
     }
 
-    // Handle backslash escapes
+    // Backslash escape outside quotes.
     if (ch === '\\' && i + 1 < command.length) {
       current += command[i];
       current += command[i + 1];
+      started = true;
       i += 2;
       continue;
     }
 
-    // Handle whitespace (separator between tokens)
-    if (/\s/.test(ch)) {
-      if (current) {
-        tokens.push(current);
-        current = '';
-      }
-      i++;
-      continue;
-    }
-
     current += ch;
+    started = true;
     i++;
   }
 
-  if (current) tokens.push(current);
+  flush();
   return tokens;
-}
-
-function classify(command, subcommand, flags, paths) {
-  return { command, subcommand, flags, paths };
 }
 
 // Heredoc replacements shared across a single parse() call so placeholder
@@ -352,59 +414,68 @@ function parseCommand(input) {
   const raw = restoreHeredocs(input, _currentHeredocs);
   const tokens = tokenize(raw);
   if (tokens.length === 0) {
-    return { input, raw, gate: raw.trim(), tokens: [], command: null, subcommand: null, flags: [], paths: [], redirects: [], hasHeredoc: false };
+    return { input, raw, gate: raw.trim(), tokens: [], command: null, hasHeredoc: false };
   }
 
-  let command = tokens[0];
-  let subcommand = null;
-  const flags = [];
-  const paths = [];
-  const redirects = [];
-
-  if (KNOWN_COMPOUNDS.has(command) && tokens.length > 1) {
-    subcommand = tokens[1];
-    for (let i = 2; i < tokens.length; i++) {
-      const tok = tokens[i];
-      if (tok.startsWith('--') || tok.startsWith('-')) {
-        flags.push(tok);
-      } else if (isRedirect(tok)) {
-        redirects.push(tok);
-      } else {
-        paths.push(tok);
-      }
-    }
-  } else {
-    for (let i = 1; i < tokens.length; i++) {
-      const tok = tokens[i];
-      if (tok.startsWith('--') || tok.startsWith('-')) {
-        flags.push(tok);
-      } else if (isRedirect(tok)) {
-        redirects.push(tok);
-      } else {
-        paths.push(tok);
-      }
-    }
-  }
-
-  return { input, raw, gate: gateForm(tokens), tokens, command, subcommand, flags, paths, redirects, hasHeredoc: tokens.some(t => t.startsWith('<<')) };
+  return {
+    input,
+    raw,
+    gate: gateForm(tokens),
+    tokens,
+    command: tokens[0],
+    hasHeredoc: tokens.some(t => t.startsWith('<<')),
+  };
 }
 
+// Input cap, applied before parsing: a command longer than this is cut and
+// the final word gets an ellipsis so the truncation is visible rather than
+// silently presenting a prefix of a huge argument as if it were complete.
+// Everything downstream (tokens, scopes, display) sees only this bounded
+// text, so nothing megabyte-long can reach the permission cache.
+// -1 means unlimited.
+const MAX_INPUT_CHARS = 512;
+
+const ELLIPSIS = '…';
+
+function clampInput(raw) {
+  if (MAX_INPUT_CHARS === -1 || raw.length <= MAX_INPUT_CHARS) return raw;
+  const cut = raw.slice(0, MAX_INPUT_CHARS);
+  // End on a word boundary when one is available, so the ellipsis lands
+  // after the last whole word instead of mid-word.
+  const lastSpace = Math.max(
+    cut.lastIndexOf(' '), cut.lastIndexOf('\n'), cut.lastIndexOf('\t'),
+  );
+  const head = lastSpace > 0 ? cut.slice(0, lastSpace) : cut;
+  return `${head.trimEnd()}${ELLIPSIS}`;
+}
+
+// Proposed permission scopes for a command's token list: the full ARGV
+// word, then each natural full-word prefix truncated with ' *', longest
+// first. Matching is always whole-word, so `node -e *` never matches
+// `node -edit`.
+function scopes(tokens) {
+  const out = [];
+  if (tokens.length === 0) return out;
+  out.push(gateForm(tokens));
+  for (let k = tokens.length - 1; k >= 1; k--) {
+    out.push(tokens.slice(0, k).join(' ') + ' *');
+  }
+  return out;
+}
+
+// A redirect token is a standalone op (>, >>, <) or dup-redirect sugar
+// (>&N, <&N, <&-). Heredoc tokens contain newlines and are NOT redirects.
 function isRedirect(tok) {
-  // Heredoc tokens contain newlines (e.g. "EOF\n...") and are kept as paths,
-  // so they are not treated as redirects.
   if (tok.indexOf('\n') !== -1) return false;
-  return tok === '>' || tok === '>>' || tok === '<'
-    || tok === '>&' || tok === '>>&' || tok === '<&' || tok === '<&-'
-    || tok.startsWith('>&') || tok.startsWith('>>&')
-    || tok.startsWith('<&') || tok.startsWith('<&-')
-    || tok.startsWith('>') || tok.startsWith('>>')
-    || tok.startsWith('<') || tok.startsWith('<<');
+  return /^[<>]{1,2}$/.test(tok)
+    || /^>[&>]/.test(tok)
+    || /^<[&]/.test(tok);
 }
 
 const WRITE_REDIRECT_RE = new RegExp(String.raw`^>>?$`);
 
 function hasWriteRedirects(parsed) {
-  return parsed.redirects.some(r => WRITE_REDIRECT_RE.test(r));
+  return parsed.tokens.some(t => WRITE_REDIRECT_RE.test(t));
 }
 
 function splitByNewlines(raw) {
@@ -471,7 +542,9 @@ function splitByNewlines(raw) {
 }
 
 function parse(input) {
-  const raw = input.trim();
+  // Bound the input before anything else: tokens, scopes and the prompt
+  // all derive from this, so nothing oversized can reach the cache.
+  const raw = clampInput(input.trim());
   if (!raw) {
     return { raw: '', commands: [] };
   }
@@ -489,9 +562,11 @@ function parse(input) {
     // Drop empty-argument-only commands (e.g. `''""` tokenizes to a single
     // empty string, yielding command: null). Real shells treat these as
     // no-ops; the permission gate must not see them as garbage commands.
-    .filter(cmd => cmd.command !== null);
+    // Any word list that reduces to nothing runnable (e.g. `"" -e` where the
+    // first word is an empty string) is a no-op, not a command to gate.
+    .filter(cmd => cmd.tokens.length > 0 && cmd.command);
 
   return { raw, commands };
 }
 
-module.exports = Object.assign(parse, { hasWriteRedirects, subcommands: KNOWN_COMPOUNDS });
+module.exports = Object.assign(parse, { hasWriteRedirects, scopes });

@@ -15,31 +15,28 @@ test('parses heredoc with quoted delimiter', (t) => {
   const result = parse('cat <<\'EOF\'\nhello\nworld\nEOF');
   assert.strictEqual(result.commands.length, 1);
   assert.strictEqual(result.commands[0].command, 'cat');
-  assert.deepStrictEqual(result.commands[0].flags, []);
-  assert.deepStrictEqual(result.commands[0].paths, ['<<\'EOF\'\nhello\nworld\nEOF']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['cat', "<<'EOF'\nhello\nworld\nEOF"]);
 });
 
 test('parses heredoc with unquoted delimiter', (t) => {
   const result = parse('cat <<EOF\nhello\nworld\nEOF');
   assert.strictEqual(result.commands.length, 1);
   assert.strictEqual(result.commands[0].command, 'cat');
-  assert.deepStrictEqual(result.commands[0].flags, []);
-  assert.deepStrictEqual(result.commands[0].paths, ['<<EOF\nhello\nworld\nEOF']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['cat', '<<EOF\nhello\nworld\nEOF']);
 });
 
 test('parses heredoc with - flag (strip leading tabs)', (t) => {
   const result = parse('cat <<-\'EOF\'\n\thello\nworld\nEOF');
   assert.strictEqual(result.commands.length, 1);
   assert.strictEqual(result.commands[0].command, 'cat');
-  assert.deepStrictEqual(result.commands[0].flags, []);
-  assert.deepStrictEqual(result.commands[0].paths, ['<<-\'EOF\'\n\thello\nworld\nEOF']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['cat', "<<-'EOF'\n\thello\nworld\nEOF"]);
 });
 
 test('parses heredoc spanning multiple lines as single command', (t) => {
   const result = parse('cat <<EOF\nline1\nline2\nline3\nEOF');
   assert.strictEqual(result.commands.length, 1);
   assert.strictEqual(result.commands[0].command, 'cat');
-  assert.deepStrictEqual(result.commands[0].paths, ['<<EOF\nline1\nline2\nline3\nEOF']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['cat', '<<EOF\nline1\nline2\nline3\nEOF']);
 });
 
 test('handles heredoc in compound command', (t) => {
@@ -54,9 +51,7 @@ test('parses compound commands with &&', (t) => {
   assert.strictEqual(result.commands.length, 2);
   assert.strictEqual(result.commands[0].command, 'ls');
   assert.strictEqual(result.commands[1].command, 'git');
-  assert.strictEqual(result.commands[1].subcommand, 'reset');
-  assert.deepStrictEqual(result.commands[1].flags, ['--hard']);
-  assert.deepStrictEqual(result.commands[1].paths, ['HEAD']);
+  assert.deepStrictEqual(result.commands[1].tokens, ['git', 'reset', '--hard', 'HEAD']);
 });
 
 test('parses compound commands with ||', (t) => {
@@ -64,7 +59,7 @@ test('parses compound commands with ||', (t) => {
   assert.strictEqual(result.commands.length, 2);
   assert.strictEqual(result.commands[0].command, 'ls');
   assert.strictEqual(result.commands[1].command, 'echo');
-  assert.deepStrictEqual(result.commands[1].paths, ['not found']);
+  assert.deepStrictEqual(result.commands[1].tokens, ['echo', 'not found']);
 });
 
 test('parses compound commands with ;', (t) => {
@@ -72,7 +67,7 @@ test('parses compound commands with ;', (t) => {
   assert.strictEqual(result.commands.length, 2);
   assert.strictEqual(result.commands[0].command, 'ls');
   assert.strictEqual(result.commands[1].command, 'echo');
-  assert.deepStrictEqual(result.commands[1].paths, ['done']);
+  assert.deepStrictEqual(result.commands[1].tokens, ['echo', 'done']);
 });
 
 test('parses compound commands with |', (t) => {
@@ -80,7 +75,7 @@ test('parses compound commands with |', (t) => {
   assert.strictEqual(result.commands.length, 2);
   assert.strictEqual(result.commands[0].command, 'ls');
   assert.strictEqual(result.commands[1].command, 'grep');
-  assert.deepStrictEqual(result.commands[1].paths, ['done']);
+  assert.deepStrictEqual(result.commands[1].tokens, ['grep', 'done']);
 });
 
 test('parses mixed compound operators', (t) => {
@@ -88,7 +83,7 @@ test('parses mixed compound operators', (t) => {
   assert.strictEqual(result.commands.length, 4);
   assert.strictEqual(result.commands[0].command, 'ls');
   assert.strictEqual(result.commands[1].command, 'git');
-  assert.strictEqual(result.commands[1].subcommand, 'reset');
+  assert.deepStrictEqual(result.commands[1].tokens, ['git', 'reset', '--hard', 'HEAD']);
   assert.strictEqual(result.commands[2].command, 'echo');
   assert.strictEqual(result.commands[3].command, 'grep');
 });
@@ -97,7 +92,7 @@ test('handles double quotes', (t) => {
   const result = parse('echo "hello world" && ls');
   assert.strictEqual(result.commands.length, 2);
   assert.strictEqual(result.commands[0].command, 'echo');
-  assert.deepStrictEqual(result.commands[0].paths, ['hello world']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['echo', 'hello world']);
   assert.strictEqual(result.commands[1].command, 'ls');
 });
 
@@ -105,14 +100,14 @@ test('handles single quotes', (t) => {
   const result = parse("ls 'file with spaces'");
   assert.strictEqual(result.commands.length, 1);
   assert.strictEqual(result.commands[0].command, 'ls');
-  assert.deepStrictEqual(result.commands[0].paths, ['file with spaces']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['ls', 'file with spaces']);
 });
 
 test('handles escaped quotes inside double quotes', (t) => {
   const result = parse('echo "hello \\"world\\"" && ls');
   assert.strictEqual(result.commands.length, 2);
   assert.strictEqual(result.commands[0].command, 'echo');
-  assert.deepStrictEqual(result.commands[0].paths, ['hello "world"']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['echo', 'hello "world"']);
   assert.strictEqual(result.commands[1].command, 'ls');
 });
 
@@ -120,7 +115,8 @@ test('handles escaped backslashes', (t) => {
   const result = parse('echo "hello \\\\ world" && ls');
   assert.strictEqual(result.commands.length, 2);
   assert.strictEqual(result.commands[0].command, 'echo');
-  assert.deepStrictEqual(result.commands[0].paths, ['hello \\ world']);
+  // `\\` inside double quotes collapses to a single backslash, as in a shell.
+  assert.deepStrictEqual(result.commands[0].tokens, ['echo', 'hello \\ world']);
   assert.strictEqual(result.commands[1].command, 'ls');
 });
 
@@ -128,7 +124,7 @@ test('handles $() nesting', (t) => {
   const result = parse('echo $(ls $(pwd)) && ls');
   assert.strictEqual(result.commands.length, 2);
   assert.strictEqual(result.commands[0].command, 'echo');
-  assert.deepStrictEqual(result.commands[0].paths, ['$(ls $(pwd))']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['echo', '$(ls $(pwd))']);
   assert.strictEqual(result.commands[1].command, 'ls');
 });
 
@@ -136,52 +132,44 @@ test('handles backtick interpolation', (t) => {
   const result = parse('echo `ls` && ls');
   assert.strictEqual(result.commands.length, 2);
   assert.strictEqual(result.commands[0].command, 'echo');
-  assert.deepStrictEqual(result.commands[0].paths, ['`ls`']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['echo', '`ls`']);
   assert.strictEqual(result.commands[1].command, 'ls');
 });
 
-test('detects subcommands for known compound commands', (t) => {
+test('tokenizes compound commands into real ARGV', (t) => {
   const result = parse('git reset --hard HEAD');
-  assert.strictEqual(result.commands[0].command, 'git');
-  assert.strictEqual(result.commands[0].subcommand, 'reset');
-  assert.deepStrictEqual(result.commands[0].flags, ['--hard']);
-  assert.deepStrictEqual(result.commands[0].paths, ['HEAD']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['git', 'reset', '--hard', 'HEAD']);
 });
 
-test('detects subcommands for npm', (t) => {
+test('tokenizes npm commands into real ARGV', (t) => {
   const result = parse('npm install lodash');
-  assert.strictEqual(result.commands[0].command, 'npm');
-  assert.strictEqual(result.commands[0].subcommand, 'install');
-  assert.deepStrictEqual(result.commands[0].paths, ['lodash']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['npm', 'install', 'lodash']);
 });
 
-test('detects subcommands for docker', (t) => {
+test('tokenizes docker commands into real ARGV', (t) => {
   const result = parse('docker run -it ubuntu');
-  assert.strictEqual(result.commands[0].command, 'docker');
-  assert.strictEqual(result.commands[0].subcommand, 'run');
-  assert.deepStrictEqual(result.commands[0].flags, ['-it']);
-  assert.deepStrictEqual(result.commands[0].paths, ['ubuntu']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['docker', 'run', '-it', 'ubuntu']);
 });
 
-test('detects flags with --', (t) => {
-  const result = parse('ls -la');
-  assert.strictEqual(result.commands[0].command, 'ls');
-  assert.deepStrictEqual(result.commands[0].flags, ['-la']);
-  assert.deepStrictEqual(result.commands[0].paths, []);
-});
-
-test('detects flags with --flag=value', (t) => {
+test('keeps --flag=value as a single ARGV word', (t) => {
   const result = parse('echo --color=always');
-  assert.strictEqual(result.commands[0].command, 'echo');
-  assert.deepStrictEqual(result.commands[0].flags, ['--color=always']);
-  assert.deepStrictEqual(result.commands[0].paths, []);
+  assert.deepStrictEqual(result.commands[0].tokens, ['echo', '--color=always']);
 });
 
-test('detects paths after command', (t) => {
+test('keeps 2>&1 as a single opaque token', (t) => {
+  const result = parse('ls a 2>&1');
+  assert.deepStrictEqual(result.commands[0].tokens, ['ls', 'a', '2>&1']);
+});
+
+test('glues adjacent quoting into one ARGV word', (t) => {
+  const result = parse('echo a\'b\'"c"');
+  assert.deepStrictEqual(result.commands[0].tokens, ['echo', 'abc']);
+});
+
+test('keeps arguments as plain ARGV words', (t) => {
   const result = parse('ls /tmp/foo');
   assert.strictEqual(result.commands[0].command, 'ls');
-  assert.deepStrictEqual(result.commands[0].paths, ['/tmp/foo']);
-  assert.deepStrictEqual(result.commands[0].flags, []);
+  assert.deepStrictEqual(result.commands[0].tokens, ['ls', '/tmp/foo']);
 });
 
 test('handles empty string', (t) => {
@@ -204,7 +192,7 @@ test('handles newlines as separators', (t) => {
   assert.strictEqual(result.commands.length, 2);
   assert.strictEqual(result.commands[0].command, 'ls');
   assert.strictEqual(result.commands[1].command, 'echo');
-  assert.deepStrictEqual(result.commands[1].paths, ['done']);
+  assert.deepStrictEqual(result.commands[1].tokens, ['echo', 'done']);
 });
 
 test('preserves raw strings', (t) => {
@@ -222,35 +210,25 @@ test('parses git add with multiple paths and git commit with -m flag', (t) => {
   const result = parse('git add file1 lib/file2 vendor/foo/file3 && git commit -m "some long message"');
   assert.strictEqual(result.commands.length, 2);
   
-  // First command: git add with 3 paths
   assert.strictEqual(result.commands[0].command, 'git');
-  assert.strictEqual(result.commands[0].subcommand, 'add');
-  assert.deepStrictEqual(result.commands[0].paths, ['file1', 'lib/file2', 'vendor/foo/file3']);
-  assert.deepStrictEqual(result.commands[0].flags, []);
-  
-  // Second command: git commit with -m flag and message
+  assert.deepStrictEqual(result.commands[0].tokens, ['git', 'add', 'file1', 'lib/file2', 'vendor/foo/file3']);
+
   assert.strictEqual(result.commands[1].command, 'git');
-  assert.strictEqual(result.commands[1].subcommand, 'commit');
-  assert.deepStrictEqual(result.commands[1].flags, ['-m']);
-  assert.deepStrictEqual(result.commands[1].paths, ['some long message']);
+  assert.deepStrictEqual(result.commands[1].tokens, ['git', 'commit', '-m', 'some long message']);
 });
 
 test('parses npm install with multiple packages and --save-dev flag', (t) => {
   const result = parse('npm install lodash express --save-dev');
   assert.strictEqual(result.commands.length, 1);
   assert.strictEqual(result.commands[0].command, 'npm');
-  assert.strictEqual(result.commands[0].subcommand, 'install');
-  assert.deepStrictEqual(result.commands[0].flags, ['--save-dev']);
-  assert.deepStrictEqual(result.commands[0].paths, ['lodash', 'express']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['npm', 'install', 'lodash', 'express', '--save-dev']);
 });
 
 test('parses docker commands with flags and multiple arguments', (t) => {
   const result = parse('docker run -d --name mycontainer -p 8080:80 nginx');
   assert.strictEqual(result.commands.length, 1);
   assert.strictEqual(result.commands[0].command, 'docker');
-  assert.strictEqual(result.commands[0].subcommand, 'run');
-  assert.deepStrictEqual(result.commands[0].flags, ['-d', '--name', '-p']);
-  assert.deepStrictEqual(result.commands[0].paths, ['mycontainer', '8080:80', 'nginx']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['docker', 'run', '-d', '--name', 'mycontainer', '-p', '8080:80', 'nginx']);
 });
 
 test('parses chained commands with pipes and multiple operators', (t) => {
@@ -258,50 +236,56 @@ test('parses chained commands with pipes and multiple operators', (t) => {
   assert.strictEqual(result.commands.length, 4);
   
   assert.strictEqual(result.commands[0].command, 'cat');
-  assert.deepStrictEqual(result.commands[0].paths, ['file1.txt']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['cat', 'file1.txt']);
   
   assert.strictEqual(result.commands[1].command, 'grep');
-  assert.deepStrictEqual(result.commands[1].paths, ['error', 'file2.log']);
+  assert.deepStrictEqual(result.commands[1].tokens, ['grep', 'error', 'file2.log']);
   
   assert.strictEqual(result.commands[2].command, 'wc');
-  assert.deepStrictEqual(result.commands[2].flags, ['-l']);
-  assert.deepStrictEqual(result.commands[2].paths, []);
+  assert.deepStrictEqual(result.commands[2].tokens, ['wc', '-l']);
   
   assert.strictEqual(result.commands[3].command, 'echo');
-  assert.deepStrictEqual(result.commands[3].paths, ['done']);
+  assert.deepStrictEqual(result.commands[3].tokens, ['echo', 'done']);
+});
+
+test('clamps oversized input before parsing, ellipsis on the last word', (t) => {
+  const big = `git commit -m "${'y'.repeat(600)}"`;
+  const result = parse(big);
+  // Bounded to the cap, ending on a word boundary with an ellipsis.
+  assert.ok(result.raw.length <= 512, `raw was ${result.raw.length} chars`);
+  assert.strictEqual(result.raw, 'git commit -m…');
+  assert.deepStrictEqual(result.commands[0].tokens, ['git', 'commit', '-m…']);
+  // Nothing oversized reaches the scopes a caller may cache.
+  for (const scope of parseBash.scopes(result.commands[0].tokens)) {
+    assert.ok(scope.length <= 512);
+  }
 });
 
 test('parses git commit with quoted message containing special characters', (t) => {
   const result = parse('git commit -m "fix: resolve issue #123 (bug in auth)"');
   assert.strictEqual(result.commands.length, 1);
   assert.strictEqual(result.commands[0].command, 'git');
-  assert.strictEqual(result.commands[0].subcommand, 'commit');
-  assert.deepStrictEqual(result.commands[0].flags, ['-m']);
-  assert.deepStrictEqual(result.commands[0].paths, ['fix: resolve issue #123 (bug in auth)']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['git', 'commit', '-m', 'fix: resolve issue #123 (bug in auth)']);
 });
 
 test('parses tar with flags and multiple paths', (t) => {
   const result = parse('tar -czvf archive.tar.gz src/ lib/ --exclude "*.log"');
   assert.strictEqual(result.commands.length, 1);
-  assert.strictEqual(result.commands[0].command, 'tar');
-  assert.strictEqual(result.commands[0].subcommand, null);
-  assert.deepStrictEqual(result.commands[0].flags, ['-czvf', '--exclude']);
-  assert.deepStrictEqual(result.commands[0].paths, ['archive.tar.gz', 'src/', 'lib/', '*.log']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['tar', '-czvf', 'archive.tar.gz', 'src/', 'lib/', '--exclude', '*.log']);
 });
 
 test('handles newlines inside double quotes (multiline commit message)', (t) => {
   const result = parse('git commit -m "VIBE: refactor\n\nReplace inline regex"');
   assert.strictEqual(result.commands.length, 1);
   assert.strictEqual(result.commands[0].command, 'git');
-  assert.strictEqual(result.commands[0].subcommand, 'commit');
-  assert.deepStrictEqual(result.commands[0].flags, ['-m']);
-  assert.deepStrictEqual(result.commands[0].paths, ['VIBE: refactor\n\nReplace inline regex']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['git', 'commit', '-m', 'VIBE: refactor\n\nReplace inline regex']);
 });
 
-test('exposes subcommand set for compound commands', (t) => {
-  assert.ok(parseBash.subcommands.has('git'));
-  assert.ok(parseBash.subcommands.has('npm'));
-  assert.ok(!parseBash.subcommands.has('ls'));
+test('no longer exposes a subcommand set', (t) => {
+  // Categories were removed: commands expose tokens (ARGV) only.
+  assert.strictEqual(parseBash.subcommands, undefined);
+  const result = parse('git commit -m "msg"');
+  assert.strictEqual(result.commands[0].subcommand, undefined);
 });
 
 test('gate form normalizes whitespace and preserves token boundaries', (t) => {
@@ -323,9 +307,10 @@ test('handles newlines inside single quotes', (t) => {
   const result = parse("git commit -m 'VIBE: fix\n\nSmall change'");
   assert.strictEqual(result.commands.length, 1);
   assert.strictEqual(result.commands[0].command, 'git');
-  assert.strictEqual(result.commands[0].subcommand, 'commit');
-  assert.deepStrictEqual(result.commands[0].flags, ['-m']);
-  assert.deepStrictEqual(result.commands[0].paths, ['VIBE: fix\n\nSmall change']);
+  assert.deepStrictEqual(
+    result.commands[0].tokens,
+    ['git', 'commit', '-m', 'VIBE: fix\n\nSmall change'],
+  );
 });
 
 // ===== Quoted separators (fix: script bodies must not be shredded) =====
@@ -354,7 +339,7 @@ test('script body with ? : && inside quotes is not split', (t) => {
 test('semicolon inside single quotes does not split', (t) => {
   const result = parse("echo 'a;b|c&&d'");
   assert.strictEqual(result.commands.length, 1);
-  assert.deepStrictEqual(result.commands[0].paths, ['a;b|c&&d']);
+  assert.deepStrictEqual(result.commands[0].tokens, ['echo', 'a;b|c&&d']);
 });
 
 test('real separators outside quotes still split', (t) => {
@@ -362,7 +347,7 @@ test('real separators outside quotes still split', (t) => {
   assert.strictEqual(result.commands.length, 2);
   assert.strictEqual(result.commands[0].command, 'node');
   assert.strictEqual(result.commands[1].command, 'git');
-  assert.strictEqual(result.commands[1].subcommand, 'status');
+  assert.deepStrictEqual(result.commands[1].tokens, ['git', 'status']);
 });
 
 test('trailing semicolon after quoted script yields no empty command', (t) => {

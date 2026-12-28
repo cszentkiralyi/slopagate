@@ -27,27 +27,27 @@ class BashTool extends Tool {
     //{ pattern: 'npm run test', readonly: false },
     { pattern: 'node *', readonly: false },
     { pattern: 'git log *', readonly: true },
-    { pattern: 'git show*', readonly: true },
-    { pattern: 'git status*', readonly: true },
-    { pattern: 'git diff*', readonly: true },
+    { pattern: 'git show *', readonly: true },
+    { pattern: 'git status *', readonly: true },
+    { pattern: 'git diff *', readonly: true },
     { pattern: 'git add *', readonly: false },
     { pattern: 'git reset *', readonly: false },
     { pattern: 'git commit *', readonly: false },
     { pattern: 'pwd', readonly: true },
     { pattern: 'sqlite3 *', readonly: false },
     { pattern: './*', readonly: false },
-    { pattern: 'echo*', readonly: true },
+    { pattern: 'echo *', readonly: true },
     { pattern: 'wc *', readonly: true },
     //{ pattern: 'awk*', readonly: false }
   ];
   
   static TOOL_HINTS = [
-    { pattern: 'cat <<*', hint: 'Edit' },
+    { pattern: 'cat <<* *', hint: 'Edit' },
     { pattern: 'sed *', hint: 'Edit' },
     { pattern: 'cat *', hint: 'Read' },
     { pattern: 'head *', hint: 'Read' },
     { pattern: 'tail *', hint: 'Read' },
-    { pattern: 'ls*', hint: 'Glob' },
+    { pattern: 'ls *', hint: 'Glob' },
     { pattern: 'find *', hint: 'Glob' },
     { pattern: 'grep *', hint: 'Search' },
   ];
@@ -75,11 +75,31 @@ class BashTool extends Tool {
     }
   }
 
-  // Pattern matching on a whitespace-normalized command string. A trailing
-  // '*' requires a word boundary (or end of string) after the prefix, so
-  // 'node *' matches 'node --check x' but not 'nodebad', and 'git log *'
-  // matches bare 'git log'.
-  static #matchesPattern(pattern, command) {
+  // Pattern matching over a command's ARGV tokens. A pattern is split on
+  // whitespace into words. A '*' word matches any token(s) — so 'node *'
+  // covers 'node -e "x"', 'git log *' matches bare 'git log', and a bare
+  // '*' matches anything ('echo*' covers every echo). Any other pattern
+  // word must equal a token exactly, in order — whole-word equality, never
+  // partial ('node -edit' does not match 'node -e').
+  static #matchesTokens(pattern, tokens) {
+    const parts = pattern.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return false;
+    let i = 0;
+    for (const part of parts) {
+      if (part === '*') return i <= tokens.length;
+      if (i >= tokens.length || tokens[i] !== part) return false;
+      i++;
+    }
+    return i === tokens.length;
+  }
+
+  // Matches a stored pattern against a parsed command (or a raw gate
+  // string for legacy callers/tests).
+  static #matchesPattern(pattern, cmd) {
+    const tokens = cmd && cmd.tokens;
+    if (Array.isArray(tokens)) return BashTool.#matchesTokens(pattern, tokens);
+    // String fallback: whitespace-normalized command text.
+    const command = typeof cmd === 'string' ? cmd : String(cmd.gate || '');
     if (pattern.endsWith('*')) {
       const prefix = pattern.slice(0, -1).trimEnd();
       if (prefix === '') return true;
@@ -89,10 +109,10 @@ class BashTool extends Tool {
     return command === pattern;
   }
 
-  permissionGate(command) {
+  permissionGate(cmd) {
     const matches = ({ pattern, readonly }) =>
       !this.readonly || readonly
-        ? BashTool.#matchesPattern(pattern, command)
+        ? BashTool.#matchesPattern(pattern, cmd)
         : false;
 
     // Check user-scoped patterns first (more permissive), then built-in
@@ -191,9 +211,7 @@ class BashTool extends Tool {
     const results = [];
     const seen = new Set();
     for (const cmd of parsed.commands) {
-      const gate = cmd.gate;
-
-      if (!this.permissionGate(gate)) {
+      if (!this.permissionGate(cmd)) {
         const name = BashTool.#describeCommand(cmd);
         const hintMatch = this.toolHint(cmd);
         const message = hintMatch
@@ -208,26 +226,17 @@ class BashTool extends Tool {
 
       // Readonly commands skip permission prompts entirely, unless they have write redirects
       const isReadonly = BashTool.SAFE_BASH_CMDS.some(({ pattern, readonly }) =>
-        readonly && BashTool.#matchesPattern(pattern, gate));
+        readonly && BashTool.#matchesPattern(pattern, cmd));
       if (isReadonly && !parseBash.hasWriteRedirects(cmd)) continue;
 
-      // Scope = command + second token when it forms a meaningful group:
-      // a known compound subcommand (e.g. 'git commit') or a flag-led
-      // token (e.g. 'node --test'). Otherwise just the command name.
-      // Parents narrow from there: 'git commit' -> 'git commit *' ->
-      // 'git *', so users can approve one subcommand, one flag form, or
-      // the whole program.
-      const name = cmd.command;
-      const second = cmd.tokens[1];
-      const hasGroup = second && (parseBash.subcommands.has(name) || second.startsWith('-'));
-      const scope = hasGroup ? `${name} ${second}` : name;
-      const parents = hasGroup
-        ? [ `${name} ${second} *`, `${name} *` ]
-        : [ `${name} *` ];
-
+      // Common-ancestor scopes over real ARGV words: the exact command is
+      // the default scope; parents are its natural full-word prefixes,
+      // longest first ('node -e "s1" x' -> 'node -e "s1" *' -> 'node -e *'
+      // -> 'node *'). Matching is whole-word, so an approved 'node -e *'
+      // covers later 'node -e "s2"' but never 'node -edit'.
       results.push({
-        scope: gate,
-        parents: parents
+        scope: cmd.gate,
+        parents: parseBash.scopes(cmd.tokens).slice(1)
       });
     }
 
