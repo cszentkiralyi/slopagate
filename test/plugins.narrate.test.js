@@ -1,10 +1,23 @@
 const test = require('node:test');
 const Hooks = require('../src/lib/hooks.js');
-const NarrationPlugin = require('../src/lib/plugins/narrate.js');
+const { activate } = require('../src/lib/plugins/narrate.js');
 
-function makeHarness() {
+/* Minimal stand-in for PluginContext: records hooks so the test can strip
+ * them between cases (Hooks is a global singleton). */
+function makeHarness(options = {}) {
   const nudges = [];
-  return { nudges, nudge: (m) => nudges.push(m) };
+  const registered = [];
+  const ctx = {
+    nudges,
+    hooks: {
+      on: (name, fn) => { Hooks.on(name, fn); registered.push({ name, fn }); },
+      once: () => {},
+      off: () => {}
+    },
+    nudge: (m) => nudges.push(m)
+  };
+  activate(ctx, options);
+  return { nudges, ctx, cleanup: () => { for (const r of registered) Hooks.off(r.name, r.fn); } };
 }
 
 function toolResult(success) {
@@ -16,36 +29,35 @@ function iteration() {
 }
 
 function spoke(content = 'narrating now') {
-  Hooks.emit('before_message_add', { role: 'assistant', content });
+  Hooks.emit('before_message_add', { message: { role: 'assistant', content } });
 }
 
 test('narrate: nudges after threshold silent tool calls', (t) => {
-  const h = makeHarness();
-  new NarrationPlugin({ nudge: h.nudge, threshold: 3 });
+  const h = makeHarness({ threshold: 3 });
   for (let i = 0; i < 3; i++) { toolResult(true); iteration(); }
   t.assert.equal(h.nudges.length, 1);
   t.assert.ok(h.nudges[0].includes('3 successful tool calls'));
+  h.cleanup();
 });
 
 test('narrate: no nudge below threshold', (t) => {
-  const h = makeHarness();
-  new NarrationPlugin({ onNudge: h.onNudge, threshold: 3 });
+  const h = makeHarness({ threshold: 3 });
   toolResult(true); toolResult(true); iteration();
   t.assert.equal(h.nudges.length, 0);
+  h.cleanup();
 });
 
 test('narrate: spoken content resets the stretch', (t) => {
-  const h = makeHarness();
-  new NarrationPlugin({ onNudge: h.onNudge, threshold: 3 });
+  const h = makeHarness({ threshold: 3 });
   toolResult(true); toolResult(true);
   spoke(); iteration();
   toolResult(true); toolResult(true); iteration();
   t.assert.equal(h.nudges.length, 0);
+  h.cleanup();
 });
 
 test('narrate: failures do not count but do not reset', (t) => {
-  const h = makeHarness();
-  new NarrationPlugin({ nudge: h.nudge, threshold: 3 });
+  const h = makeHarness({ threshold: 3 });
   toolResult(true); iteration();
   toolResult(false); iteration();
   toolResult(false); iteration();
@@ -53,29 +65,29 @@ test('narrate: failures do not count but do not reset', (t) => {
   toolResult(true); iteration();
   t.assert.equal(h.nudges.length, 1);
   t.assert.ok(h.nudges[0].includes('3 successful tool calls'));
+  h.cleanup();
 });
 
 test('narrate: counter resets after nudging', (t) => {
-  const h = makeHarness();
-  new NarrationPlugin({ nudge: h.nudge, threshold: 2 });
+  const h = makeHarness({ threshold: 2 });
   toolResult(true); toolResult(true); iteration();
   t.assert.equal(h.nudges.length, 1);
   toolResult(true); iteration();
   t.assert.equal(h.nudges.length, 1);
+  h.cleanup();
 });
 
 test('narrate: new turn resets counter', (t) => {
-  const h = makeHarness();
-  new NarrationPlugin({ nudge: h.nudge, threshold: 2 });
+  const h = makeHarness({ threshold: 2 });
   toolResult(true);
   Hooks.emit('before_agent_turn');
   toolResult(true); toolResult(true); iteration();
   t.assert.equal(h.nudges.length, 1);
+  h.cleanup();
 });
 
 test('narrate: empty assistant content does not count as speaking', (t) => {
-  const h = makeHarness();
-  new NarrationPlugin({ nudge: h.nudge, threshold: 2 });
+  const h = makeHarness({ threshold: 2 });
   toolResult(true);
   spoke(null);
   spoke('   ');
@@ -83,10 +95,5 @@ test('narrate: empty assistant content does not count as speaking', (t) => {
   toolResult(true);
   iteration();
   t.assert.equal(h.nudges.length, 1);
-});
-
-test('narrate: works without nudge callback (no throw)', (t) => {
-  new NarrationPlugin({ threshold: 1 });
-  toolResult(true);
-  t.assert.doesNotThrow(() => iteration());
+  h.cleanup();
 });

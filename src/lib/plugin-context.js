@@ -1,24 +1,5 @@
 const Hooks = require('./hooks.js');
 const { Logger } = require('../util.js');
-const Tool = require('../tools/tool.js');
-
-/* Hooks.emit returns the raw (sync) listener result and does not catch. Our
- * wrappers are async, so a listener that returns a value to a result-bearing
- * hook (e.g. before_tool_call cancel/override) must resolve it via the
- * result object passed as the second argument. */
-function wrapPluginHook(plugin, fn) {
-  return async (...args) => {
-    try {
-      const result = await fn(...args);
-      if (result !== undefined) {
-        const last = args[args.length - 1];
-        if (last && typeof last === 'object' && 'result' in last) last.result = result;
-      }
-    } catch (err) {
-      Logger.log(`plugin ${plugin.name} hook error: ${err.message}`);
-    }
-  };
-}
 
 /* The hook events a plugin may subscribe to. Scoped wrappers try/catch each
  * listener so a throwing plugin can't break the harness or other plugins. */
@@ -78,11 +59,11 @@ class PluginContext {
   /* harness.nudge() is the sanctioned way for a plugin to inject a message. */
   get nudge() { return (content) => this.#harness.nudge(content); }
 
+  /* Hooks.on returns undefined, so track the raw listener to support off().
+   * Result-bearing hooks (before_tool_call) get an async wrapper whose
+   * return value is awaited by emitWithResultsAsync; fire-and-forget
+   * listeners keep their raw sync form so nothing changes for them. */
   #makeScopedHooks() {
-    const track = (kind, name, id, unsub) => {
-      this.#registrations.hooks.push({ kind, name, id, unsub });
-      return id;
-    };
     const wrap = (fn) => async (...args) => {
       try {
         return await fn(...args);
@@ -92,18 +73,22 @@ class PluginContext {
     };
     const api = {
       on: (name, fn) => {
-        const id = Hooks.on(name, wrap(fn));
-        track('on', name, id);
-        return id;
+        const raw = (...args) => fn(...args);
+        const listener = name === 'before_tool_call' ? wrap(fn) : raw;
+        Hooks.on(name, listener);
+        this.#registrations.hooks.push({ name, fn: raw, listener });
       },
       once: (name, fn) => {
-        const id = Hooks.once(name, wrap(fn));
-        track('once', name, id);
-        return id;
+        const listener = name === 'before_tool_call' ? wrap(fn) : fn;
+        Hooks.once(name, listener);
+        this.#registrations.hooks.push({ name, fn, listener });
       },
-      off: (id) => {
-        Hooks.off(id);
-        this.#registrations.hooks = this.#registrations.hooks.filter(r => r.id !== id);
+      off: (name, fn) => {
+        const rec = this.#registrations.hooks.find(r => r.name === name && r.fn === fn);
+        if (rec) {
+          Hooks.off(name, rec.listener);
+          this.#registrations.hooks.splice(this.#registrations.hooks.indexOf(rec), 1);
+        }
       }
     };
     return api;
@@ -151,8 +136,7 @@ class PluginContext {
     this.#commands.splice(0, this.#commands.length, ...this.#commands.filter(c => !owned.has(c.name)));
     for (const r of this.#registrations.hooks) {
       try {
-        if (r.kind === 'on' && r.unsub) r.unsub();
-        else Hooks.off(r.id);
+        Hooks.off(r.name, r.listener);
       } catch { /* already gone */ }
     }
     this.#registrations = { tools: [], commands: [], hooks: [] };

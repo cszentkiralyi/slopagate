@@ -26,6 +26,8 @@ const MemoryTool = require('../tools/memory.js');
 const ActivateSkillTool = require('../tools/activate-skill.js');
 const TodoTool = require('../tools/todo.js');
 const Agent = require('../lib/agent.js');
+const PluginManager = require('./plugin-manager.js');
+const { PluginContext } = require('./plugin-context.js');
 const NarrationPlugin = require('./plugins/narrate.js');
 
 class Harness {
@@ -51,6 +53,7 @@ class Harness {
   #dedupThreshold = 0.8;
   #pendingNudges = new Set();  // Deduped set of pending nudge messages
   #pendingAmbientReminders = new Set();  // Deduped set of pending ambient reminder messages
+  #loadedPlugins = [];  // [{ name, handle }] active plugin instances
   
   get inputTokens() { return this.#inputTokens; }
   
@@ -299,12 +302,14 @@ class Harness {
       abortController: null
     });
     
-    // Proto-plugin: nudges the model to narrate after long silent
+    // Built-in plugins, activated like third-party ones but bypassing the
+    // manifest scan. Narration: nudges the model after long silent
     // stretches of successful tool calls (see lib/plugins/narrate.js).
+    this.#loadedPlugins = [];
     if (this.config.get('narration_plugin', true)) {
-      this.plugins = this.plugins || [];
-      this.plugins.push(new NarrationPlugin({ nudge: (msg) => this.nudge(msg) }));
+      this.loadBuiltinPlugin(NarrationPlugin, 'narration', this.config.get('narration_threshold', 8));
     }
+    this.loadPlugins();
 
     // Register hook handler to persist messages to session context.
     // Only persist messages from the MAIN agent's turn loop. Subagents
@@ -865,8 +870,93 @@ class Harness {
   
  
 
+  /* Instantiate a plugin module through a scoped PluginContext. activate(ctx,
+   * options) may return { dispose() }; it's tracked for unloadPlugins(). */
+  loadBuiltinPlugin(mod, name, options) {
+    const ctx = new PluginContext({
+      plugin: { name },
+      harness: this,
+      toolbox: this.toolbox,
+      commands: this.commands,
+      config: this.config
+    });
+    const activate = typeof mod === 'function' ? mod : mod && mod.activate;
+    let handle = null;
+    try {
+      handle = activate(ctx, options) || null;
+    } catch (err) {
+      Logger.log(`plugin ${name} threw during activate: ${err.message}`);
+      ctx.dispose();
+      return;
+    }
+    this.#loadedPlugins.push({ name, handle, ctx });
+  }
+
+  /* Scan ~/.slopagate/plugins and ./.slopagate/plugins and load anything
+   * found. Called at startup and via /plugins reload. */
+  loadPlugins() {
+    // Scan first so the manager's duplicate/manifest warnings fire before
+    // any activation output; loading below handles require/activate errors.
+    const manager = new PluginManager({
+      warn: (msg) => this.emitCommandMessage(msg)
+    });
+    for (const entry of manager.discover()) {
+      const name = `plugin:${entry.name}`;
+      const ctx = new PluginContext({
+        plugin: { name: entry.name },
+        harness: this,
+        toolbox: this.toolbox,
+        commands: this.commands,
+        config: this.config
+      });
+      // Third-party plugins receive the PluginContext (plus their config
+      // sub-object in Phase 6) — nothing else.
+      let mod;
+      try {
+        mod = require(entry.main);
+      } catch (err) {
+        Logger.log(`plugin ${entry.name} failed to load: ${err.message}`);
+        this.emitCommandMessage(`plugin "${entry.name}" failed to load`);
+        continue;
+      }
+      const init = typeof mod === 'function' ? mod : mod && mod.activate;
+      if (typeof init !== 'function') {
+        this.emitCommandMessage(`plugin "${entry.name}" does not export activate()`);
+        continue;
+      }
+      let handle = null;
+      try {
+        handle = init(ctx) || null;
+      } catch (err) {
+        Logger.log(`plugin ${entry.name} threw during activate: ${err.message}`);
+        this.emitCommandMessage(`plugin "${entry.name}" failed to activate`);
+        continue;
+      }
+      this.#loadedPlugins.push({ name: entry.name, handle, ctx });
+    }
+  }
+
+  /* Tear down all plugins: their handles' dispose(), then every scoped
+   * registration (tools, commands, hooks). */
+  unloadPlugins() {
+    for (const p of this.#loadedPlugins) {
+      try {
+        if (p.handle && typeof p.handle.dispose === 'function') p.handle.dispose();
+      } catch (err) {
+        Logger.log(`plugin ${p.name} dispose error: ${err.message}`);
+      }
+      try {
+        if (p.ctx) p.ctx.dispose();
+      } catch (err) {
+        Logger.log(`plugin ${p.name} context dispose error: ${err.message}`);
+      }
+    }
+    this.#loadedPlugins = [];
+  }
+
   async dispose() {
     this.#timers.clearAll();
+    this.unloadPlugins();
     await this.session.removeTempDir();
   }
   
