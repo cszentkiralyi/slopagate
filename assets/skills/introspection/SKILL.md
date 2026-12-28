@@ -11,6 +11,7 @@ source in `src/`, assets in `assets/`).
 
 ## References
 
+- `configuration.md` — `~/.slopagate/config.json`, all config options, and tool output verbosity settings.
 - `session-history.md` — where session history lives, its format, and how to inspect it safely.
 - `authoring-skills.md` — how to create and edit skills (format, loader rules, where they load from, how to verify).
 
