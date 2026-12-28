@@ -899,7 +899,13 @@ class Program {
             let argstr = parts.slice(1).join(' ');
             inst.clear();
             this.#resetToolGroups();
-            await this.harness.command(cmd, argstr);
+            // Fire-and-forget: awaiting here would hold the input key queue
+            // for the whole command (compaction's LLM fork included), freezing
+            // typing. The command's spinner lifecycle is event-driven
+            // (command:start/done from the harness), so nothing strands.
+            this.harness.command(cmd, argstr).catch(err => {
+              this.harness.emitCommandMessage(`Error: ${err?.message || err}`);
+            });
           } else {
             Events.emit('user:message', { message: input });
             // Hand the phrase to the Harness before the turn runs so the

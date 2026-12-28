@@ -128,7 +128,10 @@ class TextInput extends Component {
       if (!this.#history[this.#mode]) this.#history[this.#mode] = [];
       this.#history[this.#mode].unshift(this.#value);
       this.#historyIdx[this.#mode] = -1;
-      await this.onInput(this.#value, this);
+      // Don't await: a slow onInput (e.g. a command handler) must not hold
+      // the key queue — the user should be able to keep typing while it runs.
+      // The submitted value and history entry are already snapshotted above.
+      this.onInput(this.#value, this);
       if (this.modes && this.#mode !== 'normal')
         this.#mode = 'normal';
     } else if (char === 127 || char === 8) { // bs
