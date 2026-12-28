@@ -103,7 +103,9 @@ Best practices: call with mode "edit" to set the full list, and "view" to check 
     if (items.length <= TodoTool.MIN_APPROVED_LENGTH) {
       return null;
     }
-    return { scope: this.#getCompactList() };
+    // Gate the new list being written, not the (empty) existing one.
+    // Title it so the prompt reads as a list update, not a raw blob.
+    return [{ scope: `Todo list update:\n${args.content}`, parents: this.listFiles }];
   }
 
   #getCompactList() {
