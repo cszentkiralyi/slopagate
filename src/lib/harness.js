@@ -383,7 +383,7 @@ class Harness {
     this.commands.push({
       name: 'config',
       arguments: [{ name: 'key' }, { name: 'value', optional: true }],
-      handler: async (harness, args) => harness.configCommand(args)
+      handler: async (ctx) => ctx.harness.configCommand(ctx.args)
     });
     
     // Add skill commands
@@ -476,18 +476,38 @@ class Harness {
       return null;
     }
     
+    /* Build the per-invocation CommandContext. Handler receives (ctx, args);
+     * ctx.config.set persists and echoes like the legacy handlers. */
+    const ctx = {
+      harness: this,
+      args,
+      config: {
+        get: (key) => this.config.get(key),
+        set: async (key, value) => {
+          this.config.set(key, value);
+          this.emitCommandMessage(`${key} = ${this.config.get(key)}`);
+        }
+      },
+      events: Events,
+      ui: {
+        message: (content) => this.emitCommandMessage(content)
+      },
+      hooks: Hooks
+    };
+    const handler = Commands.resolveHandler(cmd) || cmd.handler;
+    
     if (!cmd.silent) {
       const cmdId = `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       this.#currentCommandId = cmdId;
       Events.emit('command:start', { id: cmdId, name });
       try {
-        await cmd.handler(this, args);
+        await handler(ctx, args);
       } finally {
         this.#currentCommandId = null;
         Events.emit('command:done', { id: cmdId });
       }
     } else {
-      await cmd.handler(this, args);
+      await handler(ctx, args);
     }
     
     return cmd;

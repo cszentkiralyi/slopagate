@@ -1,12 +1,34 @@
 const fs = require('node:fs');
 const ANSI = require('./ansi.js');
 const Events = require('../events.js');
+const Hooks = require('./hooks.js');
 const { Logger, formatRelativeDate, formatDate, isRecent } = require('../util.js');
 
-function makeConfigSetCommand(key, allowedValues, translateFn) {
-  return async function handler(harness, bstr) {
+/* CommandContext is built by Harness#command() and passed to every handler:
+ *   ctx.harness — the Harness
+ *   ctx.args    — raw command arguments (bstr)
+ *   ctx.config  — { get(key), set(key, value) } — set() persists and echoes
+ *                 `${key} = ${value}` like the legacy handlers did
+ *   ctx.events  — the Events emitter
+ *   ctx.ui      — { message(content) } — emits via harness.emitCommandMessage
+ *   ctx.hooks   — the Hooks bus
+ *
+ * Flavors:
+ *   - bespoke: a `handler(ctx)` of your own.
+ *   - value-list: a `config` declaration — one config key set from the
+ *     arguments, with `possible` values and an optional `translate` map.
+ *     Generated via configSetCommand().
+ *   - toggle: a `toggle` declaration — flips a boolean config key, or sets
+ *     it from a true/false argument. Generated via toggleCommand().
+ *     The optional `event` is emitted after the flip.
+ *
+ * Commands registered by plugins must use these flavors (or a bespoke
+ * handler) so the picker/argument UI stays uniform. */
+function configSetCommand(key, allowedValues, translateFn) {
+  return async function handler(ctx) {
+    const bstr = ctx.args;
     if (!bstr || !bstr.length) {
-      harness.emitCommandMessage(`${key} = ${harness.config.get(key)}`);
+      ctx.ui.message(`${key} = ${ctx.config.get(key)}`);
       return;
     }
     let value = bstr;
@@ -14,7 +36,7 @@ function makeConfigSetCommand(key, allowedValues, translateFn) {
     if (allowedValues.map(v => v.toLowerCase()).includes(lower)) {
       value = lower;
     } else {
-      harness.emitCommandMessage(`Invalid value. Allowed: ${allowedValues.join(', ')}`);
+      ctx.ui.message(`Invalid value. Allowed: ${allowedValues.join(', ')}`);
       return;
     }
     // Value parsing
@@ -22,21 +44,38 @@ function makeConfigSetCommand(key, allowedValues, translateFn) {
     else if (value === 'false') value = false;
     else if (!isNaN(value) && value.length > 0) value = parseInt(value, 10);
     if (translateFn) value = translateFn(value);
-    harness.config.set(key, value);
-    harness.emitCommandMessage(`${key} = ${harness.config.get(key)}`);
+    ctx.config.set(key, value);
+    ctx.ui.message(`${key} = ${ctx.config.get(key)}`);
   };
 }
 
-function makeToggleCommand(key, hint) {
-  return {
-    name: key,
-    hint: `${hint} (currently: ${harness.config.get(key)})`,
-    handler: async (harness) => {
-      const current = harness.config.get(key);
-      const newValue = !current;
-      harness.config.set(key, newValue);
-      harness.emitCommandMessage(`${key} = ${newValue}`);
+/* Resolve a command's handler from its declaration: explicit handler wins,
+ * then `config`, then `toggle`. Exported for plugin-registered commands. */
+function resolveHandler(command) {
+  if (typeof command.handler === 'function') return command.handler;
+  if (command.config) return configSetCommand(command.config.key, command.config.possible, command.config.translate);
+  if (command.toggle) return toggleCommand(command.toggle.key, command.toggle);
+  return null;
+}
+
+function toggleCommand(key, options = {}) {
+  const { event } = options;
+  return async function handler(ctx) {
+    const bstr = ctx.args;
+    if (!bstr || !bstr.length) {
+      const newValue = !ctx.config.get(key);
+      ctx.config.set(key, newValue);
+      if (event) ctx.events.emit(event, { enabled: newValue });
+      return;
     }
+    const lower = bstr.toLowerCase();
+    const val = ['true', 'on'].includes(lower) ? true : ['false', 'off'].includes(lower) ? false : null;
+    if (val === null) {
+      ctx.ui.message(`Usage: /${key} [true|false]`);
+      return;
+    }
+    ctx.config.set(key, val);
+    if (event) ctx.events.emit(event, { enabled: val });
   };
 }
 
@@ -45,19 +84,19 @@ const Commands = [
   {
     name: 'quit',
     silent: true,
-    handler: async () => Events.emit('program:quit')
+    handler: async (ctx) => ctx.events.emit('program:quit')
   },
   
   {
     name: 'commands',
     hint: 'List available commands',
-    handler: async (harness) => {
-      const lines = harness.commands
+    handler: async (ctx) => {
+      const lines = ctx.harness.commands
         .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }))
         .map(c => c.hint ? `/${c.name} - ${c.hint}` : `/${c.name}`)
         .join('\n');
       if (lines) {
-        harness.emitCommandMessage(lines);
+        ctx.ui.message(lines);
       }
     }
   },
@@ -66,24 +105,25 @@ const Commands = [
     name: 'scroller',
     silent: true,
     hint: 'Open the full transcript scroller (all tool calls, most verbose)',
-    handler: async () => Events.emit('program:scroller')
+    handler: async (ctx) => ctx.events.emit('program:scroller')
   },
 
   {
     name: 'compact',
     hint: 'Compact the context window',
-    handler: async (harness) => {
-      await harness.compact();
+    handler: async (ctx) => {
+      await ctx.harness.compact();
       // The summary lands in the master context; persist immediately so it
       // isn't lost if the process exits before the next turn's onTurnEnd.
-      harness.saveSession();
+      ctx.harness.saveSession();
     }
   },
   
   {
     name: 'context',
     hint: 'Display context window usage',
-    handler: async (harness) => {
+    handler: async (ctx) => {
+      const harness = ctx.harness;
       let est = harness.agent?.context?.estimates ?? harness.context.estimates,
           win = est.context_window,
           sysTok = Math.floor(est.system_prompt),
@@ -128,14 +168,16 @@ const Commands = [
         `  ${ANSI.fg('─', 238)} window   ${win} tokens total`
       ];
       
-      harness.emitCommandMessage(lines.join('\n'));
-      Events.emit('metrics:tokens', {});
+      ctx.ui.message(lines.join('\n'));
+      ctx.events.emit('metrics:tokens', {});
     }
   },
   
   {
     name: 'transcript',
-    handler: async (harness, argstr) => {
+    handler: async (ctx) => {
+      const harness = ctx.harness;
+      const argstr = ctx.args;
       const now = new Date();
       const timestamp = `${String(now.getFullYear()).slice(-2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
       const defaultFilename = `${timestamp}.transcript.json`;
@@ -163,13 +205,15 @@ const Commands = [
   
   {
     name: 'memory',
-    handler: async (harness, argstr) => {
+    handler: async (ctx) => {
+      const harness = ctx.harness;
+      const argstr = ctx.args;
       if (!harness.config.get('memory')) {
-        harness.emitCommandMessage('Memory disabled.');
+        ctx.ui.message('Memory disabled.');
         return;
       }
       if (!argstr || !argstr.length) {
-        harness.emitCommandMessage('Usage: /memory <action> [args]\nActions: list, read <file>, write <file> <type> <content>, search <query>, delete <file>');
+        ctx.ui.message('Usage: /memory <action> [args]\nActions: list, read <file>, write <file> <type> <content>, search <query>, delete <file>');
         return;
       }
       
@@ -195,10 +239,10 @@ const Commands = [
       } else if (action === 'delete') {
         response = await memoryTool.handler({ action: 'delete', file: parts[1] }, memoryTool);
       } else {
-        harness.emitCommandMessage('Unknown action. Use list, read, write, search, or delete');
+        ctx.ui.message('Unknown action. Use list, read, write, search, or delete');
         return;
       }
-      harness.emitCommandMessage(response);
+      ctx.ui.message(response);
     },
     hint: 'Interact with the memory system'
   },
@@ -207,68 +251,38 @@ const Commands = [
     name: 'think',
     hint: 'Toggle thinking mode',
     arguments: [{ name: 'state', possible: ['true', 'false'] }],
-    handler: async (harness, bstr) => {
-      if (!bstr || !bstr.length) {
-        const newValue = !harness.config.get('think');
-        harness.config.set('think', newValue);
-        harness.emitCommandMessage(`think = ${newValue}`);
-        return;
-      }
-      const lower = bstr.toLowerCase();
-      const val = ['true', 'on'].includes(lower) ? true : ['false', 'off'].includes(lower) ? false : null;
-      if (val === null) {
-        harness.emitCommandMessage('Usage: /think [true|false]');
-        return;
-      }
-      harness.config.set('think', val);
-      harness.emitCommandMessage(`think = ${val}`);
-    }
+    toggle: { key: 'think' }
   },
   
   {
     name: 'yolo',
     hint: 'Toggle yolo mode (auto-approve all tool calls)',
     arguments: [{ name: 'state', possible: ['true', 'false'] }],
-    handler: async (harness, bstr) => {
-      if (!bstr || !bstr.length) {
-        const newValue = !harness.config.get('yolo_mode');
-        harness.config.set('yolo_mode', newValue);
-        harness.emitCommandMessage(`yolo_mode = ${newValue}`);
-        Events.emit('yolo:toggle', { enabled: newValue });
-        return;
-      }
-      const lower = bstr.toLowerCase();
-      const val = ['true', 'on'].includes(lower) ? true : ['false', 'off'].includes(lower) ? false : null;
-      if (val === null) {
-        harness.emitCommandMessage('Usage: /yolo [true|false]');
-        return;
-      }
-      harness.config.set('yolo_mode', val);
-      harness.emitCommandMessage(`yolo_mode = ${val}`);
-      Events.emit('yolo:toggle', { enabled: val });
-    }
+    toggle: { key: 'yolo_mode', event: 'yolo:toggle' }
   },
   
   {
     name: 'aggression',
     hint: 'Set aggression level',
     arguments: [{ name: 'level', possible: ['low', 'medium', 'high', 'xhigh'] }],
-    handler: makeConfigSetCommand('aggression_level', ['xhigh', 'high', 'medium', 'low'])
+    config: { key: 'aggression_level', possible: ['xhigh', 'high', 'medium', 'low'] }
   },
   
   {
     name: 'effort',
     hint: 'Set reasoning budget effort level',
     arguments: [{ name: 'level', possible: ['minimal', 'low', 'medium', 'high', 'xhigh'] }],
-    handler: makeConfigSetCommand('reasoning_budget', ['minimal', 'low', 'medium', 'high', 'xhigh'], v => ({ minimal: 256, low: 512, medium: 1024, high: 2048, xhigh: 4096 }[v]))
+    config: { key: 'reasoning_budget', possible: ['minimal', 'low', 'medium', 'high', 'xhigh'], translate: v => ({ minimal: 256, low: 512, medium: 1024, high: 2048, xhigh: 4096 }[v]) }
   },
   
   {
     name: 'bug',
     hint: 'Record a brief bug into bugs.jsonl for later',
-    handler: async (harness, description) => {
+    handler: async (ctx) => {
+      const harness = ctx.harness;
+      const description = ctx.args;
       if (!description || !description.length) {
-        harness.emitCommandMessage('Usage: /bug <description>');
+        ctx.ui.message('Usage: /bug <description>');
         return;
       }
       const entry = JSON.stringify({
@@ -281,7 +295,7 @@ const Commands = [
       } catch (err) {
         fs.writeFileSync('./bugs.jsonl', entry + '\n');
       }
-      harness.emitCommandMessage(`Bug logged: ${description}`);
+      ctx.ui.message(`Bug logged: ${description}`);
     }
   },
 
@@ -289,30 +303,33 @@ const Commands = [
     name: 'name',
     hint: 'Name the current session',
     arguments: [{ name: 'name' }],
-    handler: async (harness, name) => {
+    handler: async (ctx) => {
+      const harness = ctx.harness;
+      let name = ctx.args;
       const id = harness.session?.id;
       if (!id) {
-        harness.emitCommandMessage('No active session to name.');
+        ctx.ui.message('No active session to name.');
         return;
       }
       name = (name || '').trim();
       if (!name) {
-        harness.emitCommandMessage('Usage: /name <name>');
+        ctx.ui.message('Usage: /name <name>');
         return;
       }
       harness.sessionManager.nameSession(id, name);
       harness.session.name = name;
-      harness.emitCommandMessage(`Session named: ${name}`);
+      ctx.ui.message(`Session named: ${name}`);
     }
   },
 
   {
     name: 'sessions',
     hint: 'List all saved sessions',
-    handler: async (harness) => {
+    handler: async (ctx) => {
+      const harness = ctx.harness;
       const sessions = harness.sessionManager.listSessions();
       if (sessions.length === 0) {
-        harness.emitCommandMessage('No saved sessions.');
+        ctx.ui.message('No saved sessions.');
         return;
       }
       const idWidth = Math.max(...sessions.map(s => s.id.length));
@@ -326,49 +343,53 @@ const Commands = [
           return `${head}\n      ${label}`;
         })
         .join('\n');
-      harness.emitCommandMessage(`${sessions.length} session(s):\n${lines}`);
+      ctx.ui.message(`${sessions.length} session(s):\n${lines}`);
     }
   },
 
   {
     name: 'clean-sessions',
     hint: 'Clean up old sessions [maxCount]',
-    handler: async (harness, argstr) => {
-      const parts = (argstr || '').trim().split(/\s+/).filter(Boolean);
+    handler: async (ctx) => {
+      const harness = ctx.harness;
+      const parts = (ctx.args || '').trim().split(/\s+/).filter(Boolean);
       const maxCount = parts[0] ? parseInt(parts[0], 10) : 20;
       if (isNaN(maxCount) || maxCount < 0) {
-        harness.emitCommandMessage('Usage: /clean-sessions [maxCount]\nDefault: keep the 20 most recent sessions');
+        ctx.ui.message('Usage: /clean-sessions [maxCount]\nDefault: keep the 20 most recent sessions');
         return;
       }
       const before = harness.sessionManager.listSessions().length;
       harness.sessionManager.cleanup({ maxCount });
       const removed = before - harness.sessionManager.listSessions().length;
-      harness.emitCommandMessage(`Cleaned up sessions: kept ${maxCount}, removed ${removed}.`);
+      ctx.ui.message(`Cleaned up sessions: kept ${maxCount}, removed ${removed}.`);
     }
   },
 
   {
     name: 'reload',
     hint: 'Reload skills from disk',
-    handler: async (harness) => {
-      await harness.reloadSkills();
+    handler: async (ctx) => {
+      await ctx.harness.reloadSkills();
     }
   },
 
   {
     name: 'todo',
     hint: 'View the current todo list',
-    handler: async (harness) => {
-      const todoTool = harness.toolbox.all().find(t => t.name === 'Todo');
+    handler: async (ctx) => {
+      const todoTool = ctx.harness.toolbox.all().find(t => t.name === 'Todo');
       if (!todoTool) {
-        harness.emitCommandMessage('Todo tool not available.');
+        ctx.ui.message('Todo tool not available.');
         return;
       }
       const result = await todoTool.handler({ mode: 'view' }, todoTool);
-      harness.emitCommandMessage(result);
+      ctx.ui.message(result);
     }
   }
 
 ];
 
 module.exports = Commands;
+module.exports.resolveHandler = resolveHandler;
+module.exports.configSetCommand = configSetCommand;
+module.exports.toggleCommand = toggleCommand;
