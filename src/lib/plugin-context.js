@@ -60,14 +60,26 @@ class PluginContext {
     };
   }
 
-  /* Read-only access to the full config. Plugins get their own sub-object via
-   * PluginConfig (Phase 6); this is the escape hatch for shared settings. */
+  /* The whole config, keyed by full dot path. Read-only by convention: this
+   * is how a plugin reaches settings it does not own (context_window, another
+   * plugin's namespace) without inventing a prefix for itself. */
   get config() {
     const cfg = this.#config;
     return {
       get: (key) => cfg.get(key),
       keys: () => cfg.keys()
     };
+  }
+
+  /* This plugin's own settings, under plugins.<name>.<setting> with the
+   * namespace removed: settings.get('create_threshold') reads
+   * plugins.todo.create_threshold. A second handle on purpose — this is what
+   * a user edits in their config file, while ctx.config stays the whole
+   * tree. Writes are live and persist with everything else. */
+  get settings() {
+    const cfg = this.#config;
+    if (cfg && typeof cfg.pluginConfig === 'function') return cfg.pluginConfig(this.#plugin.name);
+    return { get: () => undefined, set: () => {} };
   }
 
   get harness() { return this.#harness; }

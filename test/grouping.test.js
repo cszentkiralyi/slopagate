@@ -1001,6 +1001,7 @@ test('transcript: real tools replay the subject their live handler would have sh
   let memoryTool;
   require('../assets/plugins/memory/index.js').activate({
     config: { get: () => true, keys: () => ['memory'] },
+    settings: { get: (k, d) => (k === 'enabled' ? d : undefined), set: () => {} },
     storage: { get: () => undefined, set: () => {}, delete: () => {} },
     tools: { register: (spec) => { if (spec.name === 'Memory') memoryTool = new PluginTool(spec); } },
     commands: { register: () => {} }, hooks: { on: () => {} },

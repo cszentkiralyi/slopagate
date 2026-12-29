@@ -154,10 +154,21 @@ wire from user input.
 
 ### Configuration
 
-This is still really up in the air, many things undecided:
-
-- Plugin config options: it makes sense to me to allow users to have `$.plugins.<plugin>.<setting>` in their personal configs, and then pass the `<plugin>` sub-object to the appropriate plugin. However that relies on users knowing what settings a plugin has, and scoping the config to the plugin object means they *can't* read top-level values like `context_window`. Not sure how to proceed here.
-- Plugin enable/disable: config option? harness setting? Should enabling or disabling plugins on-the-fly be supported at all? Sure, toolbox changes kill the prompt cache but the user would be choose to do so and that's their perogative.
+- Plugin settings live under `$.plugins.<plugin>.<setting>`, reached through
+  `ctx.settings` — a handle that reads and writes that namespace with the
+  prefix removed, so `settings.get('create_threshold')` is
+  `plugins.todo.create_threshold`. Defaults stay with the plugin.
+- `ctx.config` is still the whole tree by full dot path, which is the answer
+  to the scoping worry above: a plugin can read `context_window` (or anything
+  else it doesn't own) without inventing a prefix for itself. Settings it
+  *does* own go through `ctx.settings`, so a user editing their config sees
+  one obvious namespace.
+- Plugin enable/disable is `$.plugins.<plugin>.enabled` (default `true`),
+  checked by the harness before activation. On-the-fly flipping is a config
+  edit plus `/reload`: the reload unregisters everything the plugin had
+  registered, which costs a prompt cache rebuild — the user's call to make.
+  Disabling hides a plugin; it doesn't forget one, so `ctx.storage` survives.
+- Command flavors (bespoke / value list / toggle) are still unbuilt.
 
 ## Extraction candidates
 

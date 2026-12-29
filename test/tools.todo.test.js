@@ -2,12 +2,13 @@ const test = require('node:test');
 const Hooks = require('../src/lib/hooks.js');
 const PluginState = require('../src/lib/plugin-state.js');
 const Toolbox = require('../src/lib/toolbox.js');
+const { Config } = require('../src/core/config.js');
 const { PluginContext } = require('../src/lib/plugin-context.js');
 const { activate } = require('../assets/plugins/todo/index.js');
 
 /* Activate the todo plugin against a real Toolbox and a scratch PluginState,
  * returning the registered Todo tool plus the nudges it queued. */
-function createPlugin(nudge = () => {}, config = {}, state) {
+function createPlugin(nudge = () => {}, settings = {}, state) {
   const toolbox = new Toolbox(null, []);
   const nudges = [];
   const harness = {
@@ -20,7 +21,10 @@ function createPlugin(nudge = () => {}, config = {}, state) {
     harness,
     toolbox,
     commands: [],
-    config: { get: (k) => config[k] },
+    // A real Config: the plugin reads its settings through ctx.settings, which
+    // only exists on a real Config (pluginConfig), and a stub would quietly
+    // make every threshold read undefined.
+    config: new Config({ plugins: { todo: settings } }),
     storage: state || new PluginState('todo-test-' + Math.random())
   });
   const handle = activate(ctx);

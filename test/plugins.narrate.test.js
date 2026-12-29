@@ -16,7 +16,7 @@ function makeHarness(options = {}) {
       once: () => {},
       off: () => {}
     },
-    config: { get: (key) => (key === 'narration_threshold' ? options.threshold : undefined) },
+    settings: { get: (key) => (key === 'threshold' ? options.threshold : undefined) },
     nudge: (m) => nudges.push(m),
     message: (m) => messages.push(m)
   };

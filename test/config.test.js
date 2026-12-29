@@ -25,7 +25,7 @@ test('Config: flat get/set behaves as before', () => {
 });
 
 // Config.get used to ignore its second argument, silently killing defaults at
-// call sites like harness.js's narration_plugin lookup.
+// call sites like the plugin enable/disable lookup.
 test('Config: get honors a default when the key is absent', () => {
   const c = new Config({});
   assert.equal(c.get('narration_plugin', true), true);
@@ -55,6 +55,24 @@ test('Config: nested setting replaces a scalar at that path', () => {
   const c = new Config({ toolOutput: 'oops' });
   c.set('toolOutput.Bash.mode', 'list');
   assert.equal(c.get('toolOutput.Bash.mode'), 'list');
+});
+
+// A plugin's settings live under its own namespace, and the handle a plugin
+// holds must not be able to reach into someone else's.
+test('Config: pluginConfig scopes reads and writes to one plugin', () => {
+  const c = new Config({ plugins: { todo: { create_threshold: 4 } } });
+  const todo = c.pluginConfig('todo');
+  assert.equal(todo.get('create_threshold'), 4);
+  assert.equal(todo.get('missing', 6), 6, 'falls back like Config.get');
+  assert.equal(todo.get('enabled', true), true, 'unset means enabled');
+
+  todo.set('create_threshold', 2);
+  assert.equal(c.get('plugins.todo.create_threshold'), 2, 'writes land in the shared config');
+  assert.equal(c.pluginConfig('todo').get('create_threshold'), 2);
+
+  const other = c.pluginConfig('memory');
+  assert.equal(other.get('create_threshold', 'unset'), 'unset', 'no bleed between plugins');
+  assert.equal(c.get('plugins.memory.create_threshold'), undefined);
 });
 
 test('Config: bundled defaults file covers every documented setting', () => {

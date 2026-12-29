@@ -963,7 +963,11 @@ class Harness {
       dirs: this.#pluginDirs
     });
     for (const entry of manager.discover()) {
-      if (entry.name === 'narrate' && !this.config.get('narration_plugin', true)) continue;
+      // plugins.<name>.enabled, default on. Turning a plugin off is a config
+      // edit plus /reload — the reload unregisters whatever it registered, so
+      // flipping the flag is enough. Plugins keep their persisted state: this
+      // hides a plugin, it doesn't forget one.
+      if (this.config.get(`plugins.${entry.name}.enabled`, true) === false) continue;
       // Restore persisted state before instantiation so plugins see it.
       const storage = this.#pluginStates.get(entry.name) || new PluginState(entry.name);
       const ctx = new PluginContext({

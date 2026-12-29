@@ -62,11 +62,26 @@ incomplete — fix `src/lib/plugin-context.js`, don't add a bundling workaround.
 | `ctx.commands.register(cmd)` | register a slash command |
 | `ctx.hooks.on/once/off(name, fn)` | scoped, try/catch'd hook listeners |
 | `ctx.storage.get/set/keys/delete` | persisted key/value store |
-| `ctx.config.get(key)`, `ctx.config.keys()` | read-only full config |
+| `ctx.settings.get(key, fallback)` | this plugin's setting, `plugins.<name>.<key>` |
+| `ctx.config.get(key)`, `ctx.config.keys()` | the whole config, by full dot path |
 | `ctx.harness` | the Harness instance |
 | `ctx.ui.message(content)` | console output, prefixed `[name]` |
 | `ctx.nudge(text)` | ephemeral reminder (see below) |
 | `ctx.message(textOrMsg)` | standing context message (see below) |
+
+### Config
+
+Two handles, on purpose. `ctx.settings` is this plugin's slice —
+`ctx.settings.get('create_threshold')` reads `plugins.todo.create_threshold`,
+which is what a user edits in their config file. `ctx.config` is the whole
+tree by full dot path, for settings the plugin doesn't own (`context_window`,
+another plugin's namespace).
+
+`plugins.<name>.enabled` (default `true`) is checked by the harness before
+activation: a disabled plugin never loads, so it registers no tools, commands
+or hooks. Turn one off by setting the flag and running `/reload` — the reload
+unregisters what it registered. Turning a plugin off does not forget it: its
+`ctx.storage` survives in the session.
 
 ### Tools
 

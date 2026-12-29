@@ -24,7 +24,7 @@ module.exports = { activate };
 function activate(ctx) {
   /* Memory is config-gated: when disabled, the tool and command don't exist,
    * so they cost the model nothing. */
-  if (!ctx.config.get('memory')) {
+  if (!ctx.settings.get('enabled', true)) {
     ctx.ui.message('Memory disabled by config.');
     return {};
   }

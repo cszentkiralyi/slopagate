@@ -37,6 +37,19 @@ class Config {
     cur[last] = v;
   }
 
+  // A plugin's slice of config: everything under plugins.<name>, with the
+  // namespace prefix removed. Backed by the same Config, so reads fall through
+  // to the same layering and writes persist to the same file. Returns itself
+  // rather than a copy, so a plugin can also write its own settings back.
+  pluginConfig(name) {
+    const self = this;
+    const prefix = `plugins.${name}.`;
+    return {
+      get: (key, defaultValue) => self.get(prefix + key, defaultValue),
+      set: (key, value) => self.set(prefix + key, value)
+    };
+  }
+
   // Merge, used when layering user config over the bundled defaults. Plain
   // objects merge recursively so a user setting one toolOutput.tools entry
   // keeps the others; everything else replaces.

@@ -15,12 +15,14 @@
  *
  * Activated by the harness like any plugin: activate(ctx) registers hooks
  * on the scoped ctx.hooks (try/catch'd, auto-removed on dispose), talks
- * back only through ctx.nudge, and reads its threshold from the config.
+ * back only through ctx.nudge, and reads its threshold from ctx.settings.
  */
 const DEFAULT_THRESHOLD = 8;
 
 function activate(ctx) {
-  const threshold = ctx.config.get('narration_threshold') ?? DEFAULT_THRESHOLD;
+  // settings.* is this plugin's namespace (plugins.narrate.*); turning the
+  // plugin off entirely is plugins.narrate.enabled, handled by the harness.
+  const threshold = ctx.settings.get('threshold') ?? DEFAULT_THRESHOLD;
   let silentToolCalls = 0;
   let spokeThisIteration = false;
 

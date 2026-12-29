@@ -134,7 +134,7 @@ function activate(ctx) {
     if (todos.length > 0) {
       if (editNudgeGiven >= 2) return;
       if (nextEditNudgeThreshold === null) {
-        nextEditNudgeThreshold = ctx.config.get('todo_edit_threshold');
+        nextEditNudgeThreshold = ctx.settings.get('edit_threshold');
       }
       if (mutationCount >= nextEditNudgeThreshold) {
         lastNudgeType = 'edit';
@@ -147,7 +147,7 @@ function activate(ctx) {
     }
     if (nudgeGiven >= 1) return;
     if (nextNudgeThreshold === null) {
-      nextNudgeThreshold = ctx.config.get('todo_create_threshold');
+      nextNudgeThreshold = ctx.settings.get('create_threshold');
     }
     if (mutationCount >= nextNudgeThreshold) {
       lastNudgeType = 'create';

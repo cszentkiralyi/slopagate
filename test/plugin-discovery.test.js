@@ -121,7 +121,7 @@ test('a later directory overrides an earlier same-named plugin, with a warning',
  * state, so a prototype-faked instance can't be used. The constructor already
  * runs a load, so start it pointed at an empty dir and capture the command
  * channel loadPlugins() reports through. */
-function loaderHarness() {
+function loaderHarness(configOverrides = {}) {
   const Harness = require('../src/lib/harness.js');
   const { Config } = require('../src/core/config.js');
   const Events = require('../src/events.js');
@@ -130,7 +130,11 @@ function loaderHarness() {
   const listener = ({ content }) => messages.push(content);
   Events.on('command:run', listener);
 
-  const h = new Harness({ config: new Config({ memory: false }), session: {}, commands: [] });
+  const h = new Harness({
+    config: new Config({ plugins: { memory: { enabled: false } }, ...configOverrides }),
+    session: {},
+    commands: []
+  });
   h.setPluginDirs([scratch()]);
   h.unloadPlugins();
   h.emitCommandMessage = (content) => messages.push(content);
@@ -255,6 +259,102 @@ test('unloading removes the tools, commands and hooks a plugin registered', () =
   assert.ok(!h.toolbox.names().includes('Greet'), 'the tool is gone');
   assert.ok(!h.commands.some((c) => c.name === 'hi'), 'the command is gone');
   assert.deepEqual(h.loadedPlugins, []);
+  close();
+});
+
+/* Turning a plugin off is a config edit plus /reload: the flag is checked
+ * before activation, so a disabled plugin never registers anything. */
+function disabledHarness(root, configOverrides) {
+  const { h, close } = loaderHarness(configOverrides);
+  h.setPluginDirs([root]);
+  h.loadPlugins();
+  return { h, close };
+}
+
+test('plugins.<name>.enabled false skips the plugin entirely', () => {
+  const root = scratch();
+  writePlugin(root, 'greeter', `
+    module.exports = {
+      activate(ctx) {
+        ctx.tools.register({
+          name: 'Greet', description: 'say hi',
+          parameters: { type: 'object', properties: {} },
+          handler: async () => 'hi'
+        });
+        return { dispose() {} };
+      }
+    };
+  `);
+  const { h, close } = disabledHarness(root, {
+    plugins: { greeter: { enabled: false } }
+  });
+
+  assert.deepEqual(h.loadedPlugins, [], 'the plugin never activates');
+  assert.ok(!h.toolbox.names().includes('Greet'), 'and registers nothing');
+  close();
+});
+
+test('plugins.<name>.enabled true is the default', () => {
+  const root = scratch();
+  writePlugin(root, 'greeter',
+    'module.exports = { activate() { return { dispose() {} }; } };');
+  const { h, close } = disabledHarness(root);
+  assert.deepEqual(h.loadedPlugins.map((p) => p.name), ['greeter']);
+  close();
+});
+
+test('flipping enabled and reloading is the whole enable/disable flow', () => {
+  const root = scratch();
+  writePlugin(root, 'greeter', `
+    module.exports = {
+      activate(ctx) {
+        ctx.tools.register({
+          name: 'Greet', description: 'say hi',
+          parameters: { type: 'object', properties: {} },
+          handler: async () => 'hi'
+        });
+        return { dispose() {} };
+      }
+    };
+  `);
+  const on = loaderHarness();
+  const off = loaderHarness({ plugins: { greeter: { enabled: false } } });
+
+  for (const { h } of [on, off]) {
+    h.setPluginDirs([root]);
+    h.loadPlugins();
+  }
+  assert.ok(on.h.toolbox.names().includes('Greet'));
+  assert.ok(!off.h.toolbox.names().includes('Greet'));
+  on.close();
+  off.close();
+});
+
+test('a plugin reads its own settings from ctx.settings, namespaced', () => {
+  const root = scratch();
+  writePlugin(root, 'tuned', `
+    module.exports = {
+      activate(ctx) {
+        ctx.ui.message(JSON.stringify({
+          create: ctx.settings.get('create_threshold'),
+          edit: ctx.settings.get('edit_threshold', 4),
+          window: ctx.config.get('context_window')
+        }));
+        return { dispose() {} };
+      }
+    };
+  `);
+  const { h, messages, close } = loaderHarness({
+    context_window: 32000,
+    plugins: { tuned: { create_threshold: 2 } }
+  });
+  h.setPluginDirs([root]);
+  h.loadPlugins();
+
+  const [report] = messages.map((m) => JSON.parse(m.replace(/^\[tuned\] /, '')));
+  assert.equal(report.create, 2, 'plugins.tuned.create_threshold');
+  assert.equal(report.edit, 4, 'falls back like any Config read');
+  assert.equal(report.window, 32000, 'ctx.config still reaches the whole tree');
   close();
 });
 
