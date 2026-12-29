@@ -10,10 +10,11 @@ const path = require('node:path');
  *          normalizeFor?(args, ctx), replaySummaryFor?(args, ctx) } */
 class PluginTool extends Tool {
   constructor(spec = {}) {
-    // The tool gets its own context, not the plugin's: a tool call receives a
-    // ToolContext (temppath/config/status channel/args), which is a different
-    // surface from the PluginContext handed to activate().
-    super({ harness: spec.harness });
+    // No harness here: a plugin tool's harness arrives per call, on the
+    // ToolContext that Toolbox builds (spec.harness never existed — plugins
+    // register plain specs, not instances). Reading this.harness on a plugin
+    // tool would always be null.
+    super();
     this.name = spec.name;
     this.description = spec.description;
     this.parameters = spec.parameters || {};

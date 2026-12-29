@@ -258,6 +258,41 @@ test('unloading removes the tools, commands and hooks a plugin registered', () =
   close();
 });
 
+test('a plugin tool gets the harness per call, on its ToolContext', () => {
+  // The tool instance carries no harness (a plugin registers a spec, not an
+  // instance); the harness arrives with each call. Anything a plugin handler
+  // reaches for has to be there, or it silently reads undefined.
+  const root = scratch();
+  writePlugin(root, 'peek', `
+    module.exports = {
+      activate(ctx) {
+        ctx.tools.register({
+          name: 'Peek', description: 'report what the call context carries',
+          parameters: { type: 'object', properties: {} },
+          handler: async (args, tc) => JSON.stringify({
+            harness: !!tc.harness, temppath: typeof tc.temppath,
+            config: !!tc.config, args: args
+          })
+        });
+        return { dispose() {} };
+      }
+    };
+  `);
+  const { h, close } = loaderHarness();
+  h.setPluginDirs([root]);
+  h.loadPlugins();
+
+  const tool = h.toolbox.get('Peek');
+  assert.equal(tool.harness, null, 'the instance carries no harness');
+  return tool.run({ q: 1 }, new (require('../src/tools/tool.js').ToolContext)({ harness: h }))
+    .then((out) => {
+      const reported = JSON.parse(out);
+      assert.equal(reported.harness, true, 'the call context carries the harness');
+      assert.equal(reported.args.q, 1);
+      close();
+    });
+});
+
 test('the bundled assets/plugins tree discovers the built-in plugins', () => {
   const bundled = path.join(__dirname, '..', 'assets', 'plugins');
   const { entries, warnings } = scan([bundled]);

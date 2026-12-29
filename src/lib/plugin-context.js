@@ -138,6 +138,8 @@ class PluginContext {
           return;
         }
         const PluginTool = require('../tools/plugin-tool.js');
+        // The harness belongs on the per-call ToolContext (which Toolbox
+        // already builds), not on the tool instance.
         const tool = new PluginTool(spec);
         const registered = this.#toolbox.register(tool, `plugin:${this.#plugin.name}`);
         if (registered) this.#registrations.tools.push({ name: spec.name });
