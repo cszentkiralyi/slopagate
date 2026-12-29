@@ -23,16 +23,16 @@ class PluginContext {
   #toolbox;
   #commands;
   #config;
-  #state;
+  #storage;
   #disposed = false;
 
-  constructor({ plugin, harness, toolbox, commands, config, state }) {
+  constructor({ plugin, harness, toolbox, commands, config, storage }) {
     this.#plugin = plugin;
     this.#harness = harness;
     this.#toolbox = toolbox;
     this.#commands = commands;
     this.#config = config;
-    this.#state = state;
+    this.#storage = storage;
     this.hooks = this.#makeScopedHooks();
     this.tools = this.#makeScopedTools();
     this.commands = this.#makeScopedCommands();
@@ -46,11 +46,19 @@ class PluginContext {
   /* The plugin's name, for log/error attribution. */
   get name() { return this.#plugin.name; }
 
-  /* This plugin's persisted key/value store (PluginState). Values must
-   * survive JSON round-tripping and the store is size-capped; the harness
-   * snapshots it into the session log on save and restores it before
-   * instantiate. */
-  get state() { return this.#state; }
+  /* This plugin's persisted key/value store (storage.get/set). Backed by
+   * PluginState; values must survive JSON round-tripping and the store is
+   * size-capped. The harness snapshots it into the session log on save and
+   * restores it before instantiate. */
+  get storage() {
+    const s = this.#storage;
+    return {
+      get: (k) => s.get(k),
+      set: (k, v) => s.set(k, v),
+      keys: () => s.keys(),
+      delete: (k) => s.delete(k)
+    };
+  }
 
   /* Read-only access to the full config. Plugins get their own sub-object via
    * PluginConfig (Phase 6); this is the escape hatch for shared settings. */
@@ -64,6 +72,23 @@ class PluginContext {
 
   get harness() { return this.#harness; }
 
+  /* Inject a one-shot reminder into context. Ephemeral: sent to the model on
+   * the next iteration, never persisted, batched with other pending nudges.
+   * The reminder is tagged with this plugin's name. */
+  get nudge() {
+    const plugin = this.#plugin.name;
+    return (content) => this.#harness.nudge(content, { plugin });
+  }
+
+  /* Add a standing message to the session context: persisted, survives
+   * compaction, replays in the transcript. Tagged with this plugin's name so
+   * provenance is auditable — an untagged message would be indistinguishable
+   * from user input on the wire. */
+  get message() {
+    const plugin = this.#plugin.name;
+    return (message) => this.#harness.message(message, { plugin });
+  }
+
   /* The memory store for this project's .slopagate/memory directory:
    * list/read/write/delete/search over the markdown files, same as the
    * built-in Memory tool uses. Plugins never require lib/memory.js. */
@@ -73,8 +98,7 @@ class PluginContext {
     return new Memory(dir ? { slopDir: dir } : this.#config);
   }
 
-  /* harness.nudge() is the sanctioned way for a plugin to inject a message. */
-  get nudge() { return (content) => this.#harness.nudge(content); }
+
 
   /* Hooks.on returns undefined, so track the raw listener to support off().
    * Result-bearing hooks (before_tool_call) get an async wrapper whose

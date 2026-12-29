@@ -7,6 +7,7 @@ const { activate } = require('../assets/plugins/narrate/index.js');
  * ctx.config like a real plugin. */
 function makeHarness(options = {}) {
   const nudges = [];
+  const messages = [];
   const registered = [];
   const ctx = {
     nudges,
@@ -16,10 +17,11 @@ function makeHarness(options = {}) {
       off: () => {}
     },
     config: { get: (key) => (key === 'narration_threshold' ? options.threshold : undefined) },
-    nudge: (m) => nudges.push(m)
+    nudge: (m) => nudges.push(m),
+    message: (m) => messages.push(m)
   };
   activate(ctx);
-  return { nudges, ctx, cleanup: () => { for (const r of registered) Hooks.off(r.name, r.fn); } };
+  return { nudges, messages, ctx, cleanup: () => { for (const r of registered) Hooks.off(r.name, r.fn); } };
 }
 
 function toolResult(success) {

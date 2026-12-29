@@ -53,7 +53,7 @@ class Harness {
   #dedupThreshold = 0.8;
   #pendingNudges = new Set();  // Deduped set of pending nudge messages
   #pendingAmbientReminders = new Set();  // Deduped set of pending ambient reminder messages
-  #loadedPlugins = [];  // [{ name, handle, ctx, state }] active plugin instances
+  #loadedPlugins = [];  // [{ name, handle, ctx, storage }] active plugin instances
   #pluginStates = new Map();  // plugin name -> PluginState, restored from the session
   #todoState = new PluginState('todo');  // built-in Todo tool's session state
   // Scan order, later wins: user, project, bundled. Built-in plugin dirs
@@ -71,9 +71,24 @@ class Harness {
    * Register a nudge message. Tools call this during execution.
    * Nudges are amalgamated into one user message per iteration.
    * @param {string} message - The nudge text
+   * @param {object} [meta] - Provenance (e.g. { plugin }) recorded on the
+   *   pending nudge for accountability; not sent to the model.
    */
-  nudge(message) {
-    this.#pendingNudges.add(message);
+  nudge(message, meta) {
+    this.#pendingNudges.add(meta ? { message, ...meta } : message);
+  }
+
+  /**
+   * Add a standing message to the session context on a plugin's behalf.
+   * Unlike a nudge this persists and survives compaction. The plugin's name
+   * is stamped onto the message so its provenance stays auditable.
+   * @param {object|string} message - Message (or content string)
+   * @param {object} [meta] - Provenance (e.g. { plugin })
+   */
+  message(message, meta = {}) {
+    const msg = typeof message === 'string' ? { role: 'user', content: message } : { ...message };
+    if (meta.plugin) msg.plugin = meta.plugin;
+    this.session.context.add(msg);
   }
   
   /**
@@ -97,7 +112,7 @@ class Harness {
     // after the transcript. State records never enter the live context.
     const todoTool = this.toolbox?.all().find(t => t.name === 'Todo');
     if (todoTool?.todos) this.#todoState.set('todos', todoTool.todos);
-    const states = [this.#todoState, ...this.#loadedPlugins.map(p => p.state).filter(Boolean)];
+    const states = [this.#todoState, ...this.#loadedPlugins.map(p => p.storage).filter(Boolean)];
     const extra = [];
     for (const state of states) {
       if (state.empty) continue;
@@ -362,11 +377,15 @@ class Harness {
         for (let i = msgs.length - 1; i >= 0; i--) {
           if (msgs[i].role === 'user' && !msgs[i].ephemeral) { lastUser = msgs[i]; break; }
         }
-        const fresh = nudges.filter(n => !(lastUser && String(lastUser.content || '').includes(n)));
+        const text = (n) => (typeof n === 'string' ? n : n.message);
+        const fresh = nudges.filter(n => !(lastUser && String(lastUser.content || '').includes(text(n))));
         if (!fresh.length) return;
 
-        const nudgeContent = fresh.map(n => `<system-reminder>${n}</system-reminder>`).join('\n');
+        const nudgeContent = fresh.map(n => `<system-reminder>${text(n)}</system-reminder>`).join('\n');
+        // Provenance for the batch: which plugins contributed, if any.
+        const plugins = [...new Set(fresh.map(n => (typeof n === 'string' ? null : n.plugin)).filter(Boolean))];
         const nudgeMessage = { role: 'user', content: nudgeContent, ephemeral: true };
+        if (plugins.length) nudgeMessage.plugin = plugins.length === 1 ? plugins[0] : plugins;
         this.session.context.add(nudgeMessage);
       }
     });
@@ -930,14 +949,14 @@ class Harness {
     for (const entry of manager.discover()) {
       if (entry.name === 'narrate' && !this.config.get('narration_plugin', true)) continue;
       // Restore persisted state before instantiation so plugins see it.
-      const state = this.#pluginStates.get(entry.name) || new PluginState(entry.name);
+      const storage = this.#pluginStates.get(entry.name) || new PluginState(entry.name);
       const ctx = new PluginContext({
         plugin: { name: entry.name },
         harness: this,
         toolbox: this.toolbox,
         commands: this.commands,
         config: this.config,
-        state
+        storage
       });
       // Plugins receive the PluginContext (plus their config sub-object in
       // Phase 6) — nothing else.
@@ -962,7 +981,7 @@ class Harness {
         this.emitCommandMessage(`plugin "${entry.name}" failed to activate`);
         continue;
       }
-      this.#loadedPlugins.push({ name: entry.name, handle, ctx, state });
+      this.#loadedPlugins.push({ name: entry.name, handle, ctx, storage });
     }
   }
 
