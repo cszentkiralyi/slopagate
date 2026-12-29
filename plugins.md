@@ -48,8 +48,9 @@ Every plugin constructor receives a `PluginContext` instance that exposes callba
 - `storage`: key/value storage, will be (de)serialized in session load/save for persistence
   - `storage.get(k)`: returns the value of the key `k`
   - `storage.set(k, v)`: sets the value of `k` to `v`
-- `harness`
-  - `harness.nudge()`: register an ephemeral nudge for the agent
+- `harness`: the `Harness` reference, for the rare plugin that needs a real API
+- `nudge(text)`: queue an ephemeral reminder for the model (batched, not persisted)
+- `message(text)`: add a standing message to the context
 - `ui`
   - `ui.message(m)`: show the user a message string `m`
   - `ui.choose(m, os)`: with the message `m`, make the user choose one `o : { value, label }` out of the array `os`
