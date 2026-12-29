@@ -59,7 +59,7 @@ incomplete — fix `src/lib/plugin-context.js`, don't add a bundling workaround.
 | --- | --- |
 | `ctx.name` | plugin name, for attribution |
 | `ctx.tools.register(spec)` | register a model-facing tool |
-| `ctx.commands.register(cmd)` | register a slash command |
+| `ctx.commands.register(cmd)` | register a slash command (bespoke, or `config`/`toggle` flavor) |
 | `ctx.hooks.on/once/off(name, fn)` | scoped, try/catch'd hook listeners |
 | `ctx.storage.get/set/keys/delete` | persisted key/value store |
 | `ctx.settings.get(key, fallback)` | this plugin's setting, `plugins.<name>.<key>` |
@@ -108,9 +108,28 @@ Report progress there and return the result string; never reach for
 `PluginContext.ui.message`, which is text-only.
 
 Slash commands get a `CommandContext` of their own — `args`, `config`
-(`get`/`set`), `events`, `hooks`, `harness`, and `ui.message(string)`.
-`ui.message` is the only output channel there, so a command prints its
-result as text.
+(`get`/`set`), `events`, `hooks`, `harness`, and `ui.message(string)`;
+`cmdCtx.ui.message` is the only output channel there, so a command prints
+its result as text. A command registers as
+`{ name, hint?, silent?, handler?, config?, toggle? }`.
+
+You don't have to hand-roll an argument parser or a picker — declare the
+behavior and the harness supplies the same uniform UI it gives core
+commands (`Commands.resolveHandler` runs for plugin commands too):
+
+- **bespoke** — `handler(args, ctx)` does everything itself.
+- **value list** — `config: { key, translate? }`, where
+  `translate: (values, current) => possible`. Every entry in the returned
+  array becomes a `possible` option, and picking one calls
+  `ctx.config.set(key, picked)`. Use it for a command that switches between
+  a known set of values; `translate` can derive the list from config or
+  disk instead of hardcoding it.
+- **toggle** — `toggle: { key }` flips a boolean config value and reports
+  the new state.
+
+Prefer a flavor over a bespoke handler when one fits: the picker is shared
+with core commands, so a plugin's settings command looks and behaves like
+the rest rather than inventing its own parsing.
 
 ### Hooks
 
