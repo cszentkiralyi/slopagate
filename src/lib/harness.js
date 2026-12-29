@@ -24,7 +24,7 @@ const GrepTool = require('../tools/grep.js');
 const BashTool = require('../tools/bash.js');
 const MemoryTool = require('../tools/memory.js');
 const ActivateSkillTool = require('../tools/activate-skill.js');
-const TodoTool = require('../tools/todo.js');
+
 const Agent = require('../lib/agent.js');
 const PluginManager = require('./plugin-manager.js');
 const PluginState = require('./plugin-state.js');
@@ -55,7 +55,7 @@ class Harness {
   #pendingAmbientReminders = new Set();  // Deduped set of pending ambient reminder messages
   #loadedPlugins = [];  // [{ name, handle, ctx, storage }] active plugin instances
   #pluginStates = new Map();  // plugin name -> PluginState, restored from the session
-  #todoState = new PluginState('todo');  // built-in Todo tool's session state
+
   // Scan order, later wins: user, project, bundled. Built-in plugin dirs
   // are injected via setPluginDirs(); in dev the project dir is a symlink
   // to assets/plugins, in the SEA binary bundled dirs are extracted and
@@ -110,9 +110,8 @@ class Harness {
   saveSession() {
     // One hidden+clientOnly record per non-empty state store, appended
     // after the transcript. State records never enter the live context.
-    const todoTool = this.toolbox?.all().find(t => t.name === 'Todo');
-    if (todoTool?.todos) this.#todoState.set('todos', todoTool.todos);
-    const states = [this.#todoState, ...this.#loadedPlugins.map(p => p.storage).filter(Boolean)];
+    // Plugins own their own persistence; the harness just snapshots.
+    const states = this.#loadedPlugins.map(p => p.storage).filter(Boolean);
     const extra = [];
     for (const state of states) {
       if (state.empty) continue;
@@ -263,7 +262,6 @@ class Harness {
       tools.push(new MemoryTool({ harness: this, userScopes: props.userScopes?.['Memory'] || new Map() }));
     }
     tools.push(new ActivateSkillTool({ harness: this, userScopes: props.userScopes?.['ActivateSkill'] || new Map() }));
-    tools.push(new TodoTool({ harness: this, userScopes: props.userScopes?.['Todo'] || new Map() }));
     this.toolbox = new Toolbox(this, tools);
     this.session = new Session({
       tools: this.toolbox.all(),
@@ -922,15 +920,6 @@ class Harness {
         this.#pluginStates.set(name, PluginState.fromRecord({ ...msg, pluginName: name, data }));
       }
       messages.splice(i, 1);
-    }
-    // The Todo tool is core, not a plugin: hand it its state directly.
-    const todoState = this.#pluginStates.get('todo');
-    if (todoState) {
-      this.#todoState = todoState;
-      const todos = todoState.get('todos');
-      if (Array.isArray(todos)) {
-        this.toolbox?.all().find(t => t.name === 'Todo')?.restore?.(todos);
-      }
     }
   }
 

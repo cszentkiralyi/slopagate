@@ -373,19 +373,7 @@ const Commands = [
     }
   },
 
-  {
-    name: 'todo',
-    hint: 'View the current todo list',
-    handler: async (ctx) => {
-      const todoTool = ctx.harness.toolbox.all().find(t => t.name === 'Todo');
-      if (!todoTool) {
-        ctx.ui.message('Todo tool not available.');
-        return;
-      }
-      const result = await todoTool.handler({ mode: 'view' }, todoTool);
-      ctx.ui.message(result);
-    }
-  }
+  // The /todo command is provided by the bundled todo plugin.
 
 ];
 
