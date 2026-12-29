@@ -301,9 +301,10 @@ const Commands = [
 
   {
     name: 'reload',
-    hint: 'Reload skills from disk',
+    hint: 'Reload skills and plugins from disk',
     handler: async (ctx) => {
       await ctx.harness.reloadSkills();
+      ctx.harness.reloadPlugins();
     }
   },
 

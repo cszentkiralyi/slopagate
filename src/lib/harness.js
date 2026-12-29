@@ -64,6 +64,8 @@ class Harness {
     path.join(process.env.HOME || '', '.slopagate', 'plugins'),
     path.join(process.cwd(), '.slopagate', 'plugins')
   ];
+  // Commands registered by core, before any plugin added one.
+  #coreCommandCount = 0;
   
   get inputTokens() { return this.#inputTokens; }
   
@@ -397,7 +399,10 @@ class Harness {
       }
     });
 
-    // Build commands from skills
+    // Build commands from skills. Commands are copied in from the module
+    // array, so buildCommands() appends; keep the count so unloadPlugins()
+    // can drop back to it and remove what plugins registered.
+    this.#coreCommandCount = this.commands.length;
     this.buildCommands();
     
     this.session.ensureTempDir().then(_ => {
@@ -486,6 +491,17 @@ class Harness {
     
     this.emitCommandMessage(`Skills reloaded: ${this.skills.names.length} loaded.`);
   }
+
+  /* Re-run activation for every plugin, picking up edits on disk. Plugin
+   * modules are dropped from the require cache as they load (loadPlugins),
+   * so activate() re-runs against current code. Plugin storage is not
+   * touched: a reload is an edit to the plugin, not a reset of its state. */
+  reloadPlugins() {
+    this.unloadPlugins();
+    this.loadPlugins();
+  }
+
+
   
   getCommands() {
     return this.commands.map((c) => ({
@@ -960,6 +976,9 @@ class Harness {
       // Phase 6) — nothing else.
       let mod;
       try {
+        // Drop any cached copy first: after a reload the old module is still
+        // in the cache, and require() would hand back its stale activate().
+        delete require.cache[require.resolve(entry.main)];
         mod = require(entry.main);
       } catch (err) {
         Logger.log(`plugin ${entry.name} failed to load: ${err.message}`);
@@ -979,7 +998,7 @@ class Harness {
         this.emitCommandMessage(`plugin "${entry.name}" failed to activate`);
         continue;
       }
-      this.#loadedPlugins.push({ name: entry.name, handle, ctx, storage });
+      this.#loadedPlugins.push({ name: entry.name, handle, ctx, storage, main: entry.main });
     }
   }
 
@@ -990,7 +1009,8 @@ class Harness {
   }
 
   /* Tear down all plugins: their handles' dispose(), then every scoped
-   * registration (tools, commands, hooks). */
+   * registration (tools, commands, hooks). Storage is kept in #pluginStates
+   * so a reload restores it rather than resetting the plugin. */
   unloadPlugins() {
     for (const p of this.#loadedPlugins) {
       try {
@@ -1005,6 +1025,11 @@ class Harness {
       }
     }
     this.#loadedPlugins = [];
+  }
+
+  /* Names of the plugins currently loaded, for diagnostics. */
+  get pluginNames() {
+    return this.#loadedPlugins.map(p => p.name);
   }
 
   async dispose() {

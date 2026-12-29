@@ -1,4 +1,5 @@
 const Tool = require('./tool.js');
+const path = require('node:path');
 
 /* Plugin tools are plain objects registered via PluginContext.tools.register()
  * so plugins never touch the Tool class (which doesn't exist inside a SEA for
@@ -9,6 +10,9 @@ const Tool = require('./tool.js');
  *          normalizeFor?(args, ctx), replaySummaryFor?(args, ctx) } */
 class PluginTool extends Tool {
   constructor(spec = {}) {
+    // The tool gets its own context, not the plugin's: a tool call receives a
+    // ToolContext (temppath/config/status channel/args), which is a different
+    // surface from the PluginContext handed to activate().
     super({ harness: spec.harness });
     this.name = spec.name;
     this.description = spec.description;
@@ -21,6 +25,14 @@ class PluginTool extends Tool {
     if (typeof spec.permissionsFor === 'function') this.permissionsFor = spec.permissionsFor;
     if (typeof spec.normalizeFor === 'function') this.normalizeFor = spec.normalizeFor;
     if (typeof spec.replaySummaryFor === 'function') this.replaySummaryFor = spec.replaySummaryFor;
+  }
+
+  /* Project-relative display path. Tools receive the same helper on their
+   * ToolContext; this copy exists because Tool.message() formats a status
+   * before any context is in hand, and it never touches the filesystem. */
+  simplifyPath(p) {
+    const rel = path.relative('.', p);
+    return (rel && rel.length) ? (!p || rel.length < p.length) ? rel : p : '.';
   }
 }
 
