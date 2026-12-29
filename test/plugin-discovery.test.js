@@ -131,7 +131,7 @@ function loaderHarness(configOverrides = {}) {
   Events.on('command:run', listener);
 
   const h = new Harness({
-    config: new Config({ plugins: { memory: { enabled: false } }, ...configOverrides }),
+    config: new Config({ plugins: { memory: { disabled: true } }, ...configOverrides }),
     session: {},
     commands: []
   });
@@ -271,7 +271,7 @@ function disabledHarness(root, configOverrides) {
   return { h, close };
 }
 
-test('plugins.<name>.enabled false skips the plugin entirely', () => {
+test('plugins.<name>.disabled true skips the plugin entirely', () => {
   const root = scratch();
   writePlugin(root, 'greeter', `
     module.exports = {
@@ -286,7 +286,7 @@ test('plugins.<name>.enabled false skips the plugin entirely', () => {
     };
   `);
   const { h, close } = disabledHarness(root, {
-    plugins: { greeter: { enabled: false } }
+    plugins: { greeter: { disabled: true } }
   });
 
   assert.deepEqual(h.loadedPlugins, [], 'the plugin never activates');
@@ -294,7 +294,7 @@ test('plugins.<name>.enabled false skips the plugin entirely', () => {
   close();
 });
 
-test('plugins.<name>.enabled true is the default', () => {
+test('a plugin with no flag at all runs — the dropped-in case', () => {
   const root = scratch();
   writePlugin(root, 'greeter',
     'module.exports = { activate() { return { dispose() {} }; } };');
@@ -303,7 +303,10 @@ test('plugins.<name>.enabled true is the default', () => {
   close();
 });
 
-test('flipping enabled and reloading is the whole enable/disable flow', () => {
+/* The reason the flag is inverted: a plugin dropped into ~/.slopagate/plugins
+ * has no entry in the bundled defaults, so the *absence* of the key has to
+ * mean "runs" rather than relying on a default nobody can see. */
+test('flipping disabled and reloading is the whole enable/disable flow', () => {
   const root = scratch();
   writePlugin(root, 'greeter', `
     module.exports = {
@@ -318,7 +321,7 @@ test('flipping enabled and reloading is the whole enable/disable flow', () => {
     };
   `);
   const on = loaderHarness();
-  const off = loaderHarness({ plugins: { greeter: { enabled: false } } });
+  const off = loaderHarness({ plugins: { greeter: { disabled: true } } });
 
   for (const { h } of [on, off]) {
     h.setPluginDirs([root]);
@@ -328,6 +331,31 @@ test('flipping enabled and reloading is the whole enable/disable flow', () => {
   assert.ok(!off.h.toolbox.names().includes('Greet'));
   on.close();
   off.close();
+});
+
+/* Only a real "true" disables. A quoted "false" in JSON must not read as
+ * "the flag is set" and turn a plugin off. */
+test('disabled false does not disable, in any spelling', () => {
+  const root = scratch();
+  writePlugin(root, 'greeter',
+    'module.exports = { activate() { return { dispose() {} }; } };');
+
+  for (const flag of [false, 'false', 0, null, 'no']) {
+    const { h, close } = loaderHarness({ plugins: { greeter: { disabled: flag } } });
+    h.setPluginDirs([root]);
+    h.loadPlugins();
+    assert.deepEqual(h.loadedPlugins.map((p) => p.name), ['greeter'],
+      `disabled: ${JSON.stringify(flag)} still runs the plugin`);
+    close();
+  }
+
+  for (const flag of [true, 'true']) {
+    const { h, close } = loaderHarness({ plugins: { greeter: { disabled: flag } } });
+    h.setPluginDirs([root]);
+    h.loadPlugins();
+    assert.deepEqual(h.loadedPlugins, [], `disabled: ${JSON.stringify(flag)} disables it`);
+    close();
+  }
 });
 
 test('a plugin reads its own settings from ctx.settings, namespaced', () => {

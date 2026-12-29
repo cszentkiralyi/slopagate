@@ -77,11 +77,17 @@ which is what a user edits in their config file. `ctx.config` is the whole
 tree by full dot path, for settings the plugin doesn't own (`context_window`,
 another plugin's namespace).
 
-`plugins.<name>.enabled` (default `true`) is checked by the harness before
-activation: a disabled plugin never loads, so it registers no tools, commands
-or hooks. Turn one off by setting the flag and running `/reload` — the reload
-unregisters what it registered. Turning a plugin off does not forget it: its
-`ctx.storage` survives in the session.
+`plugins.<name>.disabled` is checked by the harness before activation, and
+the flag is spelled `disabled` on purpose: with no key at all a plugin runs,
+which is what a plugin dropped into `~/.slopagate/plugins/` should get — it
+has no entry in the bundled defaults, so the absence of the flag has to carry
+the meaning. A plugin that loads while disabled never registers tools,
+commands or hooks. Turn one off by setting the flag and running `/reload` —
+the reload unregisters what it registered. Turning a plugin off does not
+forget it: its `ctx.storage` survives in the session.
+
+A plugin that wants a switch of its own reads `ctx.settings.get('disabled')`
+and declines to register, which costs the model nothing either way.
 
 ### Tools
 

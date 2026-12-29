@@ -12,14 +12,14 @@
   "yolo_mode": false,
   "plugins": {
     "memory": {
-      "enabled": true
+      "disabled": false
     },
     "narrate": {
-      "enabled": true,
+      "disabled": false,
       "threshold": 8
     },
     "todo": {
-      "enabled": true,
+      "disabled": false,
       "create_threshold": 3,
       "edit_threshold": 4,
       "confirm_threshold": 5

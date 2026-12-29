@@ -163,11 +163,17 @@ wire from user input.
   else it doesn't own) without inventing a prefix for itself. Settings it
   *does* own go through `ctx.settings`, so a user editing their config sees
   one obvious namespace.
-- Plugin enable/disable is `$.plugins.<plugin>.enabled` (default `true`),
-  checked by the harness before activation. On-the-fly flipping is a config
-  edit plus `/reload`: the reload unregisters everything the plugin had
-  registered, which costs a prompt cache rebuild — the user's call to make.
-  Disabling hides a plugin; it doesn't forget one, so `ctx.storage` survives.
+- The load gate is `$.plugins.<plugin>.disabled`, checked by the harness
+  before activation — the inverse of the obvious spelling, and deliberate:
+  the flag has to carry the meaning on its *absence*, because a plugin
+  dropped into `~/.slopagate/plugins/` has no entry in the bundled defaults,
+  so "no key" must mean "runs". `true`/`"true"` disables; anything else
+  doesn't. On-the-fly flipping is a config edit plus `/reload`: the reload
+  unregisters everything the plugin had registered, which costs a prompt
+  cache rebuild — the user's call to make. Disabling hides a plugin; it
+  doesn't forget one, so `ctx.storage` survives.
+- A plugin's own optional switch reads `ctx.settings.get('disabled')` and
+  declines to register, so the two keys mean the same thing everywhere.
 - Command flavors (bespoke / value list / toggle) are still unbuilt.
 
 ## Extraction candidates

@@ -18,6 +18,10 @@ const Tool = require('../tools/tool.js');
 const { Logger, formatTurnEnd, truncate } = require('../util.js');
 const { Hash } = require('../lib/hash.js');
 
+/* A config flag written by a human, where "on" means true or "true". Only
+ * JSON booleans are unambiguous; a quoted "false" must not read as on. */
+const isFlagOn = (v) => v === true || v === 'true';
+
 const ReadTool = require('../tools/read.js');
 const EditTool = require('../tools/edit.js');
 const LsTool = require('../tools/ls.js');
@@ -963,11 +967,15 @@ class Harness {
       dirs: this.#pluginDirs
     });
     for (const entry of manager.discover()) {
-      // plugins.<name>.enabled, default on. Turning a plugin off is a config
-      // edit plus /reload — the reload unregisters whatever it registered, so
+      // plugins.<name>.disabled, default off — the absence of the key means
+      // the plugin runs, which is what a plugin dropped into ~/.slopagate/plugins
+      // with no defaults entry should get. Turning one off is a config edit
+      // plus /reload; the reload unregisters whatever it registered, so
       // flipping the flag is enough. Plugins keep their persisted state: this
       // hides a plugin, it doesn't forget one.
-      if (this.config.get(`plugins.${entry.name}.enabled`, true) === false) continue;
+      // Truthiness rather than `=== true` so "false" (a string, the JSON
+      // typo) doesn't disable the plugin.
+      if (isFlagOn(this.config.get(`plugins.${entry.name}.disabled`))) continue;
       // Restore persisted state before instantiation so plugins see it.
       const storage = this.#pluginStates.get(entry.name) || new PluginState(entry.name);
       const ctx = new PluginContext({
