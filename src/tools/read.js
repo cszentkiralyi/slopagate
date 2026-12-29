@@ -34,9 +34,9 @@ class ReadTool extends Tool {
     Object.assign(this, props);
   }
 
-  normalizeFor(args) {
+  normalizeFor(args, ctx) {
     if (!args || !args.file_path) return null;
-    const path = this.simplifyPath(args.file_path);
+    const path = ctx.simplifyPath(args.file_path);
     const segments = path.split(/[\/\\]/).filter(Boolean);
     // Split path into segments for better similarity detection
     const pathFields = segments.length > 1 
@@ -51,14 +51,14 @@ class ReadTool extends Tool {
 
   /* Replay-side twin of handler()'s summary (path, plus the line range when
    * one was asked for), so a resumed transcript reads like the live call did. */
-  replaySummaryFor(args) {
+  replaySummaryFor(args, ctx) {
     let { file_path, start_line, end_line } = args;
     try { start_line = parseInt(start_line, 10) } catch (e) { start_line = null; }
     try { end_line = parseInt(end_line, 10) } catch (e) { end_line = null; }
     let range = '';
     if (start_line || end_line)
       range = ':' + (start_line || 1) + (end_line ? ('-' + end_line) : '+');
-    return file_path ? `${this.simplifyPath(file_path)}${range}` : '';
+    return file_path ? `${ctx.simplifyPath(file_path)}${range}` : '';
   }
 
   async handler(args, tool) {
@@ -70,7 +70,7 @@ class ReadTool extends Tool {
     if (start_line || end_line)
       message = ':' + (start_line || 1) + (end_line ? ('-' + end_line) : '+');
     
-    let summary = `${this.simplifyPath(file_path)}${message}`;
+    let summary = `${tool.simplifyPath(file_path)}${message}`;
     let result;
     let body = null;
     try {

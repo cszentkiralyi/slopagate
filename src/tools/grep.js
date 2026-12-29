@@ -24,9 +24,9 @@ class GrepTool extends Tool {
     Object.assign(this, props);
   }
 
-  normalizeFor(args) {
+  normalizeFor(args, ctx) {
     if (!args || !args.path || !args.pattern) return null;
-    const path = this.simplifyPath(args.path);
+    const path = ctx.simplifyPath(args.path);
     const segments = path.split(/[\/\\]/).filter(Boolean);
     const pathFields = segments.length > 1 
       ? [...segments.slice(0, -1), segments[segments.length - 1]]
@@ -38,16 +38,16 @@ class GrepTool extends Tool {
   }
 
   /* Replay-side twin of handler()'s summary: "pattern in path". */
-  replaySummaryFor(args) {
+  replaySummaryFor(args, ctx) {
     const { path, pattern } = args;
-    return `${truncate(pattern || '', 50)} in ${this.simplifyPath(path || '.')}`;
+    return `${truncate(pattern || '', 50)} in ${ctx.simplifyPath(path || '.')}`;
   }
 
   async handler(args, tool) {
     let { path, pattern } = args;
 
     let s = pattern;
-    let summary = `${truncate(s, 50)} in ${this.simplifyPath(path || '.')}`;
+    let summary = `${truncate(s, 50)} in ${tool.simplifyPath(path || '.')}`;
     tool.message({ state: 'spin', summary });
 
     let resolve;

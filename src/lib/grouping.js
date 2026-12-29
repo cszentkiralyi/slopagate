@@ -15,6 +15,7 @@
 // transcript scroller can all share it.
 
 const ANSI = require('./ansi.js');
+const Tool = require('../tools/tool.js');
 const { truncate, truncateBody, formatTurnEnd } = require('../util.js');
 
 const MAX_DISPLAY_LINES = 5;
@@ -700,7 +701,9 @@ function walkTranscript({
       ...call,
       nounSingular: tool?.nounSingular,
       nounPlural: tool?.nounPlural,
-      summary: call.summary || tool?.replaySummary?.(call.args) || ''
+      // Replay gets a bare ToolContext: no live call to correlate status
+      // against, but handlers must not have to care about the difference.
+      summary: call.summary || tool?.replaySummary?.(call.args, new Tool.ToolContext({ args: call.args })) || ''
     };
   };
 

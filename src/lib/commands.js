@@ -203,50 +203,8 @@ const Commands = [
     hint: 'Dump session history to a file (default: YYMMDD-hhmm.transcript.json). Use --active or -a to export current context instead of full history.'
   },
   
-  {
-    name: 'memory',
-    handler: async (ctx) => {
-      const harness = ctx.harness;
-      const argstr = ctx.args;
-      if (!harness.config.get('memory')) {
-        ctx.ui.message('Memory disabled.');
-        return;
-      }
-      if (!argstr || !argstr.length) {
-        ctx.ui.message('Usage: /memory <action> [args]\nActions: list, read <file>, write <file> <type> <content>, search <query>, delete <file>');
-        return;
-      }
-      
-      const parts = argstr.split(' ');
-      const action = parts[0];
-      
-      const memoryTool = harness.toolbox.all().find(t => t.name === 'Memory');
-      
-      let response;
-      if (action === 'list') {
-        response = await memoryTool.handler({ action: 'list' }, memoryTool);
-      } else if (action === 'read') {
-        response = await memoryTool.handler({ action: 'read', file: parts[1] }, memoryTool);
-      } else if (action === 'write') {
-        const file = parts[1];
-        const validTypes = ['user', 'feedback', 'project', 'reference'];
-        const maybeType = parts[2];
-        const type = maybeType && validTypes.includes(maybeType) ? maybeType : null;
-        const content = type ? parts.slice(3).join(' ') : parts.slice(2).join(' ');
-        response = await memoryTool.handler({ action: 'write', file, content: [content], type }, memoryTool);
-      } else if (action === 'search') {
-        response = await memoryTool.handler({ action: 'search', query: parts.slice(1).join(' ') }, memoryTool);
-      } else if (action === 'delete') {
-        response = await memoryTool.handler({ action: 'delete', file: parts[1] }, memoryTool);
-      } else {
-        ctx.ui.message('Unknown action. Use list, read, write, search, or delete');
-        return;
-      }
-      ctx.ui.message(response);
-    },
-    hint: 'Interact with the memory system'
-  },
-  
+  // The /memory command is provided by the bundled memory plugin.
+
   {
     name: 'think',
     hint: 'Toggle thinking mode',

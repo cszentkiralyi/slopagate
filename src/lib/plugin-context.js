@@ -89,17 +89,6 @@ class PluginContext {
     return (message) => this.#harness.message(message, { plugin });
   }
 
-  /* The memory store for this project's .slopagate/memory directory:
-   * list/read/write/delete/search over the markdown files, same as the
-   * built-in Memory tool uses. Plugins never require lib/memory.js. */
-  get memory() {
-    const Memory = require('./memory.js');
-    const dir = this.#config.get('slop_dir');
-    return new Memory(dir ? { slopDir: dir } : this.#config);
-  }
-
-
-
   /* Hooks.on returns undefined, so track the raw listener to support off().
    * Result-bearing hooks (before_tool_call) get an async wrapper whose
    * return value is awaited by emitWithResultsAsync; fire-and-forget

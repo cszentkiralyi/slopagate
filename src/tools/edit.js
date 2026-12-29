@@ -29,9 +29,9 @@ class EditTool extends Tool {
     Object.assign(this, props);
   }
 
-  normalizeFor(args) {
+  normalizeFor(args, ctx) {
     if (!args || !args.file_path || !args.old_str || !args.new_str) return null;
-    const path = this.simplifyPath(args.file_path);
+    const path = ctx.simplifyPath(args.file_path);
     const segments = path.split(/[\/\\]/).filter(Boolean);
     const pathFields = segments.length > 1 
       ? [...segments.slice(0, -1), segments[segments.length - 1]]
@@ -46,12 +46,12 @@ class EditTool extends Tool {
   /* Replay-side twin of handler()'s summary. The live one colors the +/- line
    * counts; whether the file existed is unknowable from the arguments alone, so
    * the replay shows the add count and leaves the removal colored at runtime. */
-  replaySummaryFor(args) {
+  replaySummaryFor(args, ctx) {
     const { file_path, old_str, new_str } = args;
     if (!file_path) return '';
     const added = typeof new_str === 'string' ? new_str.split('\n').length : 0;
     const removed = typeof old_str === 'string' ? old_str.split('\n').length : 0;
-    return `${this.simplifyPath(file_path)} `
+    return `${ctx.simplifyPath(file_path)} `
       + `${ANSI.fg('-' + removed, EditTool.REM_COLOR)} `
       + `${ANSI.fg('+' + added, EditTool.ADD_COLOR)}`;
   }
@@ -70,9 +70,9 @@ class EditTool extends Tool {
 
     let summary;
     if (fileExists) {
-      summary = `${this.simplifyPath(file_path)} ${ANSI.fg('-' + linesNeg, EditTool.REM_COLOR)} ${ANSI.fg('+' + linesPos, EditTool.ADD_COLOR)}`;
+      summary = `${tool.simplifyPath(file_path)} ${ANSI.fg('-' + linesNeg, EditTool.REM_COLOR)} ${ANSI.fg('+' + linesPos, EditTool.ADD_COLOR)}`;
     } else {
-      summary = `${this.simplifyPath(file_path)} ${ANSI.fg('+' + linesPos, EditTool.ADD_COLOR)}`;
+      summary = `${tool.simplifyPath(file_path)} ${ANSI.fg('+' + linesPos, EditTool.ADD_COLOR)}`;
     }
     tool.message({ state: 'spin', summary });
 
@@ -115,9 +115,9 @@ class EditTool extends Tool {
     return result;
   }
 
-  permissionsFor(args) {
+  permissionsFor(args, ctx) {
     const { file_path } = args;
-    let path = this.simplifyPath(file_path);
+    let path = ctx.simplifyPath(file_path);
     // TODO: Should use node:path to split
     let parents = path.split('/')
       .map((_, i, parts) => parts.slice(0, i+1).join('/'))

@@ -992,8 +992,22 @@ test('transcript: every tool call replays with a subject built from its argument
 test('transcript: real tools replay the subject their live handler would have shown', () => {
   // Guards the per-tool replaySummary overrides against drifting from the
   // handlers they mirror (Read's line range, Grep's "pattern in path", ...).
-  const tools = ['bash', 'read', 'grep', 'ls', 'edit', 'memory', 'activate-skill']
+  const core = ['bash', 'read', 'grep', 'ls', 'edit', 'activate-skill']
     .map(f => new (require('../src/tools/' + f + '.js'))());
+  // Memory lives in a plugin now, so it has no Tool class to construct: load
+  // its module and hand a stub PluginContext to activate() to collect the
+  // tool it registers.
+  const PluginTool = require('../src/tools/plugin-tool.js');
+  let memoryTool;
+  require('../assets/plugins/memory/index.js').activate({
+    config: { get: () => true, keys: () => ['memory'] },
+    storage: { get: () => undefined, set: () => {}, delete: () => {} },
+    tools: { register: (spec) => { if (spec.name === 'Memory') memoryTool = new PluginTool(spec); } },
+    commands: { register: () => {} }, hooks: { on: () => {} },
+    nudge: () => {}, message: () => {}, ui: { message: () => {} },
+    args: '', temppath: null, events: { on: () => {}, emit: () => {} }, harness: {}
+  });
+  const tools = [...core, memoryTool];
   const byName = new Map(tools.map(t => [t.name, t]));
   const calls = [
     ['Bash', { command: 'cat some_file' }, 'Bash(cat some_file)'],

@@ -10,9 +10,18 @@ class ToolContext {
   constructor({ temppath = null, config = null, message = null, harness = null, args = null } = {}) {
     this.temppath = temppath;
     this.config = config;
+    // Progress/status channel for this call: tools emit {state, summary, body}
+    // and the UI correlates them per call. Idempotent so callers never guard.
     this.message = message || (() => {});
     this.harness = harness;
     this.args = args || {};
+  }
+
+  /* Path relative to the project root, preferring whichever is shorter. Free
+   * function on the context (not a Tool method) so plugin tools get it too. */
+  simplifyPath(p) {
+    const rel = path.relative('.', p);
+    return (rel && rel.length) ? (!p || rel.length < p.length) ? rel : p : '.';
   }
 }
 
@@ -99,13 +108,6 @@ class Tool {
     return truncate(String(first).replaceAll('\\n', '\\\\n'), 50);
   }
 
-  simplifyPath(p) {
-    let simplified = path.relative('.', p);
-    return (simplified && simplified.length)
-      ? (!p || simplified.length < p.length) ? simplified : p
-      : '.';
-  }
-  
   aggregate(n) {
     return `${this.name} ${n} ${this.nounPlural}`;
   }

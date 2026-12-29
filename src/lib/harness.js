@@ -13,6 +13,7 @@ const Hooks = require('./hooks.js');  // global singleton
 const Skills = require('../lib/skills.js');
 const Config = require('../core/config.js');
 const Commands = require('./commands.js');
+const Tool = require('../tools/tool.js');
 
 const { Logger, formatTurnEnd, truncate } = require('../util.js');
 const { Hash } = require('../lib/hash.js');
@@ -22,7 +23,6 @@ const EditTool = require('../tools/edit.js');
 const LsTool = require('../tools/ls.js');
 const GrepTool = require('../tools/grep.js');
 const BashTool = require('../tools/bash.js');
-const MemoryTool = require('../tools/memory.js');
 const ActivateSkillTool = require('../tools/activate-skill.js');
 
 const Agent = require('../lib/agent.js');
@@ -145,13 +145,24 @@ class Harness {
    * @param {string} callId 
    * @returns {object|null} Match info or null
    */
+  /* Context for the dedup key only: tools may canonicalize their arguments
+   * (a path, usually), and they ask the context to do it rather than reaching
+   * into internals. Status/progress fields stay empty — nothing is executing. */
+  #dedupContext(args) {
+    return new Tool.ToolContext({
+      temppath: this.session?.tempdir,
+      config: this.config,
+      args
+    });
+  }
+
   checkDedup(toolName, args, callId) {
     const tool = this.toolbox.get(toolName);
     if (!tool) return null;
     
     let normalized;
     try {
-      normalized = tool.normalize(args);
+      normalized = tool.normalize(args, this.#dedupContext(args));
       if (!normalized) return null;  // Tool opted out of dedup
     } catch (e) {
       Logger.log(`Dedup error: ${e.message}`);
@@ -258,9 +269,7 @@ class Harness {
       new GrepTool({ harness: this, userScopes: props.userScopes?.['Grep'] || new Map() }),
       new BashTool({ harness: this, userScopes: props.userScopes?.['Bash'] || new Map() }),
     ];
-    if (this.config.get('memory')) {
-      tools.push(new MemoryTool({ harness: this, userScopes: props.userScopes?.['Memory'] || new Map() }));
-    }
+    // The Memory tool is provided by the bundled memory plugin.
     tools.push(new ActivateSkillTool({ harness: this, userScopes: props.userScopes?.['ActivateSkill'] || new Map() }));
     this.toolbox = new Toolbox(this, tools);
     this.session = new Session({

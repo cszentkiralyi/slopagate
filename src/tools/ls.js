@@ -35,10 +35,10 @@ class LsTool extends Tool {
   }
 
   /* Replay-side twin of handler()'s summary. */
-  replaySummaryFor(args) {
+  replaySummaryFor(args, ctx) {
     let pattern = args.glob || '.';
     pattern = pattern.replace(/\/\/+/g, '/').replace(/\/$/, '').replace(/^\.\//, '');
-    return this.simplifyPath(pattern || '.');
+    return ctx.simplifyPath(pattern || '.');
   }
 
   async handler(args, tool) {
@@ -46,7 +46,7 @@ class LsTool extends Tool {
     
     pattern = pattern || '.';
     
-    let summary = `${this.simplifyPath(pattern)}`;
+    let summary = `${tool.simplifyPath(pattern)}`;
     tool.message({ state: 'spin', summary });
     
     let result;

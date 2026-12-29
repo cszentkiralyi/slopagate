@@ -18,6 +18,8 @@
     "plugins/narrate/plugin.json": "assets/plugins/narrate/plugin.json",
     "plugins/narrate/index.js": "assets/plugins/narrate/index.js",
     "plugins/todo/plugin.json": "assets/plugins/todo/plugin.json",
-    "plugins/todo/index.js": "assets/plugins/todo/index.js"
+    "plugins/todo/index.js": "assets/plugins/todo/index.js",
+    "plugins/memory/plugin.json": "assets/plugins/memory/plugin.json",
+    "plugins/memory/index.js": "assets/plugins/memory/index.js"
   }
 }

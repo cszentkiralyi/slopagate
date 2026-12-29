@@ -61,7 +61,6 @@ incomplete — fix `src/lib/plugin-context.js`, don't add a bundling workaround.
 | `ctx.hooks.on/once/off(name, fn)` | scoped, try/catch'd hook listeners |
 | `ctx.storage.get/set/keys/delete` | persisted key/value store |
 | `ctx.config.get(key)`, `ctx.config.keys()` | read-only full config |
-| `ctx.memory` | the project memory store (list/read/write/delete/search) |
 | `ctx.harness` | the Harness instance |
 | `ctx.ui.message(content)` | console output, prefixed `[name]` |
 | `ctx.nudge(text)` | ephemeral reminder (see below) |
@@ -76,6 +75,19 @@ incomplete — fix `src/lib/plugin-context.js`, don't add a bundling workaround.
 `handler(args, ctx)` returns a string. First registration wins a name
 collision: core tools beat plugins, and `Toolbox.register` warns with the
 winner's owner rather than silently shadowing.
+
+The `ctx` handed to a tool is a `ToolContext`, built per call — *not* the
+`PluginContext`. It carries `args`, `config`, `temppath`, `harness`,
+`simplifyPath(p)`, and `message({ state, summary, body })`, the per-call
+progress channel that drives the spinner (`'spin'` → `'done'`/`'error'`).
+Report progress there and return the result string; never reach for
+`ctx.harness` to emit it yourself, and never pass a status object to
+`PluginContext.ui.message`, which is text-only.
+
+Slash commands get a `CommandContext` of their own — `args`, `config`
+(`get`/`set`), `events`, `hooks`, `harness`, and `ui.message(string)`.
+`ui.message` is the only output channel there, so a command prints its
+result as text.
 
 ### Hooks
 
