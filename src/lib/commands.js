@@ -234,30 +234,6 @@ const Commands = [
   },
   
   {
-    name: 'bug',
-    hint: 'Record a brief bug into bugs.jsonl for later',
-    handler: async (ctx) => {
-      const harness = ctx.harness;
-      const description = ctx.args;
-      if (!description || !description.length) {
-        ctx.ui.message('Usage: /bug <description>');
-        return;
-      }
-      const entry = JSON.stringify({
-        description,
-        timestamp: new Date().toISOString(),
-        sessionId: harness.session?.id || null
-      });
-      try {
-        fs.appendFileSync('./bugs.jsonl', entry + '\n');
-      } catch (err) {
-        fs.writeFileSync('./bugs.jsonl', entry + '\n');
-      }
-      ctx.ui.message(`Bug logged: ${description}`);
-    }
-  },
-
-  {
     name: 'name',
     hint: 'Name the current session',
     arguments: [{ name: 'name' }],

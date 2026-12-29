@@ -24,6 +24,8 @@ assets/plugins/<name>/
   index.js        # entry point, path relative to the plugin dir
 ```
 
+The entry point exports `activate(ctx)`; `PluginManager` calls it once at load.
+
 ```json
 {
   "name": "example",

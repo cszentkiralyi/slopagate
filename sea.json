@@ -20,6 +20,8 @@
     "plugins/todo/plugin.json": "assets/plugins/todo/plugin.json",
     "plugins/todo/index.js": "assets/plugins/todo/index.js",
     "plugins/memory/plugin.json": "assets/plugins/memory/plugin.json",
-    "plugins/memory/index.js": "assets/plugins/memory/index.js"
+    "plugins/memory/index.js": "assets/plugins/memory/index.js",
+    "plugins/bug/plugin.json": "assets/plugins/bug/plugin.json",
+    "plugins/bug/index.js": "assets/plugins/bug/index.js"
   }
 }
