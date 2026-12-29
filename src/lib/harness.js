@@ -302,6 +302,8 @@ class Harness {
     // Agent instance — gets its context fresh each turn via startTurn
     this.agent = new Agent({
       compact: compact,
+      // Refreshed per turn (see #syncAgentTools): plugin tools register after
+      // construction, so a one-time snapshot would never reach the wire.
       tools: this.toolbox.all(),
       onTokens: ({ inputTokens, outputTokens }) => {
         this.#inputTokens += inputTokens || 0;
@@ -923,17 +925,16 @@ class Harness {
 
   /* Pull plugin-state records out of the loaded session transcript. State
    * records are clientOnly bookkeeping — removed from the live context
-   * (they're re-appended from the state stores on save). Other hidden
-   * messages (e.g. compaction summaries) are model-facing and stay. */
+   * (they're re-appended from the state stores on save). Everything else
+   * stays: hidden messages (e.g. compaction summaries) are model-facing, and
+   * other clientOnly records (e.g. turn_end markers) exist for the UI and are
+   * re-drawn from the transcript on replay. */
   #restorePluginStates() {
     const messages = this.session?.context?.messages;
     if (!Array.isArray(messages)) return;
     for (let i = messages.length - 1; i >= 0; i--) {
       const msg = messages[i];
-      if (!PluginState.isRecord(msg)) {
-        if (msg.clientOnly) messages.splice(i, 1);
-        continue;
-      }
+      if (!PluginState.isRecord(msg)) continue;
       // Pre-Phase-4 todo snapshots keep the [Todo] label; the new mechanism
       // stores todos under the 'todo' state name.
       const name = msg.pluginName
@@ -1008,6 +1009,14 @@ class Harness {
     this.#pluginDirs = dirs;
   }
 
+  /* Re-hand the agent the live toolbox contents. The agent captures its tool
+   * list once at construction, but plugins register (and dispose unregisters)
+   * tools after that, so the list the model is sent must be refreshed each
+   * turn — otherwise a plugin's tools never reach the wire. */
+  #syncAgentTools() {
+    if (this.agent && this.toolbox) this.agent.tools = this.toolbox.all();
+  }
+
   /* Tear down all plugins: their handles' dispose(), then every scoped
    * registration (tools, commands, hooks). Storage is kept in #pluginStates
    * so a reload restores it rather than resetting the plugin. */
@@ -1078,6 +1087,7 @@ class Harness {
     // The agent starts the clock as the turn really begins; keep ours if the
     // turn was already running (beginTurn only ever moves it forward).
     this.beginTurn();
+    this.#syncAgentTools();
     let response = await this.agent.startTurn(event.message, turnController, ctx);
     this.#logTurnStats();
     if (response.aborted) {
