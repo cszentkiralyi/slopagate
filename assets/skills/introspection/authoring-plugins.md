@@ -1,0 +1,142 @@
+# Authoring plugins
+
+## Where plugins live
+
+- **Bundled in the binary**: `assets/plugins/<name>/` in the source repo, listed in
+  `sea.json` under `"assets"`. Built-ins live here — the source tree is not the
+  plugin root.
+- **User**: `~/.slopagate/plugins/<name>/`
+- **Project**: `.slopagate/plugins/<name>/`
+
+Later directories win on name conflicts: bundled < project < user. In dev,
+`.slopagate/plugins` is a symlink to `assets/plugins` (mirrors how `skills`
+works). In the SEA binary, bundled plugin assets are extracted to
+`~/.slopagate/plugins-bundled/` and injected as real paths, because plugins are
+loaded with `require()` and need real files on disk.
+
+## File format
+
+One plugin per directory; the directory name must match the manifest `name`.
+
+```
+assets/plugins/<name>/
+  plugin.json     # manifest
+  index.js        # entry point, path relative to the plugin dir
+```
+
+```json
+{
+  "name": "example",
+  "main": "index.js",
+  "version": "1.0.0"
+}
+```
+
+Manifest rules (`src/lib/plugin-manager.js`):
+
+- `name`: required, `^[a-z0-9-]+$`, must equal the directory name.
+- `main`: required, resolved relative to the plugin directory; must exist.
+- `version`: optional.
+- A bad manifest, name mismatch, or missing `main` skips **that plugin only** —
+  it never breaks startup. Load and activate errors are likewise logged,
+  reported via `ui.message`, and skipped.
+
+Entry point: export `activate(ctx)`, or export the function directly.
+`activate` may return a handle; if it has a `dispose()` method the harness
+calls it on unload.
+
+## The contract: PluginContext
+
+**This is the whole API.** A plugin may use `PluginContext` and Node builtins.
+It must never `require()` from the source tree (`../lib/...`, `Tool`,
+`PluginTool`, `PluginState`, ...). Those classes are exposed *through* the
+context object. If a plugin seems to need one, the context surface is
+incomplete — fix `src/lib/plugin-context.js`, don't add a bundling workaround.
+
+| Member | Purpose |
+| --- | --- |
+| `ctx.name` | plugin name, for attribution |
+| `ctx.tools.register(spec)` | register a model-facing tool |
+| `ctx.commands.register(cmd)` | register a slash command |
+| `ctx.hooks.on/once/off(name, fn)` | scoped, try/catch'd hook listeners |
+| `ctx.storage.get/set/keys/delete` | persisted key/value store |
+| `ctx.config.get(key)`, `ctx.config.keys()` | read-only full config |
+| `ctx.memory` | the project memory store (list/read/write/delete/search) |
+| `ctx.harness` | the Harness instance |
+| `ctx.ui.message(content)` | console output, prefixed `[name]` |
+| `ctx.nudge(text)` | ephemeral reminder (see below) |
+| `ctx.message(textOrMsg)` | standing context message (see below) |
+
+### Tools
+
+`ctx.tools.register({ name, description, handler })` with optional
+`parameters` (JSON Schema), `readonly`, `ttl`, `nounSingular`/`nounPlural`,
+`permissionsFor`, `normalizeFor`, `replaySummaryFor`.
+
+`handler(args, ctx)` returns a string. First registration wins a name
+collision: core tools beat plugins, and `Toolbox.register` warns with the
+winner's owner rather than silently shadowing.
+
+### Hooks
+
+Events: `before_user_message`, `before_agent_turn`, `before_agent_iteration`,
+`before_message_add`, `before_tool_call`, `after_tool_call`.
+
+Listeners are wrapped so a throwing plugin can't break the harness or other
+plugins. Only `before_tool_call` results are consumed (and it is awaited); the
+rest are fire-and-forget. Use `before_tool_call` to cancel or override a tool
+call.
+
+### Storage
+
+`ctx.storage` persists across sessions: the harness snapshots it into the
+session log as one hidden record per save and restores it *before*
+instantiate, so plugins see it during `activate`. Values must survive JSON
+round-tripping; the store is size-capped (64KB) and oversized or circular
+values are logged and refused, never thrown.
+
+### Talking to the model
+
+Two helpers, both stamped with the plugin's name:
+
+- `ctx.nudge(text)` — **ephemeral**. Batched with other pending nudges into one
+  user message at the next iteration, wrapped in `<system-reminder>`, deduped
+  against the last user message, never persisted. For poking the model about
+  something happening now.
+- `ctx.message(textOrMsg)` — **standing**. Added to the session context, so it
+  persists, survives compaction, and replays in the transcript. For a plugin's
+  ongoing contribution.
+
+Both record provenance (`plugin` on the message). That field is deliberately
+not a wire key: it is metadata for auditing and future compaction layers, and
+never reaches the model — an untagged message would otherwise be
+indistinguishable from user input.
+
+## Session message flags
+
+When writing anything model-facing or user-facing, the three axes are
+independent:
+
+| flag | user (TUI) | wire (model) | persisted |
+| --- | --- | --- | --- |
+| `hidden` | no | yes | yes |
+| `clientOnly` | no | no | yes (as state, restored) |
+| `ephemeral` | yes | yes (once) | no |
+
+`hidden` means invisible to the *user* but still sent to the model — that is
+what compaction summaries use. Don't filter on it when building wire payloads;
+filter on `clientOnly`.
+
+## Verifying
+
+```bash
+node --test test/            # full suite
+node -e "
+const PluginManager=require('./src/lib/plugin-manager.js');
+const m=new PluginManager({warn:console.log, dirs:['./.slopagate/plugins']});
+console.log(JSON.stringify(m.discover(),null,1));
+"
+```
+
+Startup reports what it loaded; a plugin that fails to parse its manifest or
+activate is reported and skipped rather than fatal.

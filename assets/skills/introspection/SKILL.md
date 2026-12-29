@@ -14,6 +14,7 @@ source in `src/`, assets in `assets/`).
 - `configuration.md` — `~/.slopagate/config.json`, all config options, and tool output verbosity settings.
 - `session-history.md` — where session history lives, its format, and how to inspect it safely.
 - `authoring-skills.md` — how to create and edit skills (format, loader rules, where they load from, how to verify).
+- `authoring-plugins.md` — how to create plugins (PluginContext contract, tools/commands/hooks, storage, nudges vs. standing messages, the hidden/clientOnly/ephemeral flag axes).
 
 If a reference isn't listed above, look for it alongside this SKILL.md:
 user installs live at `<slop_dir>/skills/introspection/`; in the source repo at
