@@ -70,6 +70,11 @@ class Harness {
   ];
   // Commands registered by core, before any plugin added one.
   #coreCommandCount = 0;
+  // The caller's "ask the user to pick one of these" function, injected by the
+  // entry point (setInteraction). The harness never constructs a picker or
+  // knows a TUI exists — it just holds a way to ask and a way to tell when it
+  // can't. Absent in headless runs, where plugins get safe defaults instead.
+  #interaction = null;
   
   get inputTokens() { return this.#inputTokens; }
   
@@ -1020,6 +1025,44 @@ class Harness {
    * bundled dirs from the SEA assets). Later entries win on conflicts. */
   setPluginDirs(dirs) {
     this.#pluginDirs = dirs;
+  }
+
+  /* Install the entry point's way of asking the user something.
+   *
+   * `choose` is the only primitive: (question, options) => value of the picked
+   * option, or undefined if the user cancelled. Everything above it is a
+   * wrapper, so the harness stays ignorant of pickers, focus, and keystrokes —
+   * Interface stays coupled to nothing here. `available` answers "can this
+   * caller ask at all", which is what lets confirm() fall back instead of
+   * hanging; it defaults to true when a choose is installed. */
+  setInteraction({ choose, available = null }) {
+    this.#interaction = choose ? { choose, available: available || (() => true) } : null;
+  }
+
+  /* Whether an installed interaction can actually reach the user right now. */
+  get canPrompt() {
+    if (!this.#interaction) return false;
+    try { return this.#interaction.available() !== false; } catch { return false; }
+  }
+
+  /* Ask the user to pick among `options` (strings or { label, value }).
+   * Resolves to the picked value, or undefined when there's nobody to ask.
+   * Exposed for plugins through PluginContext.ui.choose. */
+  async choose(question, options = []) {
+    if (!this.#interaction || !this.canPrompt) return undefined;
+    if (!Array.isArray(options) || options.length === 0) return undefined;
+    return await this.#interaction.choose(question, options);
+  }
+
+  /* Yes/No over choose(). Headless and cancel both mean no: a plugin asking
+   * "delete this?" from a non-interactive run must not act as if the user
+   * waved it through. */
+  async confirm(question) {
+    const picked = await this.choose(question, [
+      { label: 'Yes', value: true, default: false },
+      { label: 'No', value: false }
+    ]);
+    return picked === true;
   }
 
   /* Re-hand the agent the live toolbox contents. The agent captures its tool

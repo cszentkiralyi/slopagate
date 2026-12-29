@@ -732,6 +732,14 @@ class Program {
     // SEA binary bundled plugin assets are extracted to the data dir and
     // injected via pluginDirs.
     if (this.pluginDirs?.length) this.harness.setPluginDirs(this.pluginDirs);
+    // The harness's only way to ask the user anything: it gets a "pick one of
+    // these" function and builds confirm() on top of it, so it never touches
+    // the picker or the terminal itself. Available only with a TTY — a piped
+    // stdin has nobody to answer, and a prompt would hang the run.
+    this.harness.setInteraction({
+      choose: (question, options) => this.interface.getUserChoice(question, options),
+      available: () => !!process.stdin.isTTY
+    });
     // Auto-clean old sessions on startup
     this.harness.sessionManager.cleanup({ maxCount: 20 });
 

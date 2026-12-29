@@ -53,8 +53,13 @@ Every plugin constructor receives a `PluginContext` instance that exposes callba
 - `message(text)`: add a standing message to the context
 - `ui`
   - `ui.message(m)`: show the user a message string `m`
-  - `ui.choose(m, os)`: with the message `m`, make the user choose one `o : { value, label }` out of the array `os`
-  - `ui.confirm(m)`: yes/no-only version of `choose`
+  - `ui.choose(m, os)`: with the message `m`, make the user choose one `o : { value, label }` out of the array `os`; resolves to `undefined` if nobody can be asked (piped stdin, `--print`)
+  - `ui.confirm(m)`: yes/no-only version of `choose`; `false` when headless or cancelled
+
+Asking is implemented once, on the harness, and injected: the entry point
+hands `Harness` a `setInteraction({ choose, available })` and the harness
+builds `confirm` on top of it. The harness never constructs a picker or
+touches the terminal, and `Interface` stays uncoupled from both.
 
 Hook, tool, and command callbacks need to be 1. wrapped in try/catch blocks so plugins don't crash the harness outright, and 2. need to be tracked per-plugin so the harness can gracefully add & remove plugins without duplicating or orphaning the things they register.
 
@@ -103,8 +108,10 @@ Commands are in a better place and are already defined as plain objects. Two cha
   - `hooks.emit(h, d)`: wrapper around `Hooks.emit(h, d)`
 - `ui`
   - `ui.message(ls)`: wrapper around `harness.emitCommandMessage(ls)`
-  - `ui.choose(m, os)`: same as `PluginContext`, show message `m` and choose one `o : {  value, label }` from the array `os`
-  - `ui.confirm(m)`: same as `PluginContext`, `ui.choose()` for yes/no
+`CommandContext` deliberately stops at text output: no `choose`/`confirm`.
+Asking the user stays `PluginContext`'s job for now — a command that needs a
+decision should call back into the plugin's context, or declare a
+`config`/`toggle` flavor instead.
 
 Command specifications need to support 3 distinct flavors: bespoke, value lists, and toggles. We currently have hacky implementations of all of them, so they'll be standardized:
 

@@ -5,6 +5,9 @@ const os = require('node:os');
 const path = require('node:path');
 
 const PluginManager = require('../src/lib/plugin-manager.js');
+const Toolbox = require('../src/lib/toolbox.js');
+const PluginState = require('../src/lib/plugin-state.js');
+const { Config } = require('../src/core/config.js');
 
 /* Discovery is the gate in front of everything else: one broken plugin must
  * cost one plugin, not the whole load. */
@@ -419,6 +422,71 @@ test('a plugin tool gets the harness per call, on its ToolContext', () => {
       assert.equal(reported.args.q, 1);
       close();
     });
+});
+
+/* --- asking: the harness has exactly one way to prompt, injected by the
+ * entry point. Everything a plugin does interactively is a wrapper over it. --- */
+
+/* Install a fake front end and record what it was asked. */
+function fakeInteraction(h, answer, { available = true } = {}) {
+  const asked = [];
+  h.setInteraction({
+    choose: async (question, options) => {
+      asked.push({ question, options });
+      return typeof answer === 'function' ? answer(options) : answer;
+    },
+    available: () => available
+  });
+  return asked;
+}
+
+test('ui.confirm is a yes/no over choose, and the choice is what it returns', async () => {
+  const { h, close } = loaderHarness();
+  const asked = fakeInteraction(h, (options) => options.find((o) => o.label === 'No').value);
+  const { PluginContext } = require('../src/lib/plugin-context.js');
+  const ctx = new PluginContext({
+    plugin: { name: 'demo' }, harness: h, toolbox: new Toolbox(null, []),
+    commands: [], config: new Config({}), storage: new PluginState('demo-test')
+  });
+
+  assert.equal(await ctx.ui.confirm('Really?'), false);
+  assert.equal(asked.length, 1, 'one prompt for one question');
+  assert.equal(asked[0].question, 'Really?');
+  assert.deepEqual(asked[0].options.map((o) => o.label), ['Yes', 'No']);
+  close();
+});
+
+/* A piped stdin has nobody to answer. Hanging on a prompt would wedge the run,
+ * so confirm must report "no" rather than block or throw. */
+test('confirm is false with no interactive front end — the headless case', async () => {
+  const { h, close } = loaderHarness();
+  const asked = fakeInteraction(h, true, { available: false }); // installed, no one home
+  assert.equal(h.canPrompt, false);
+  assert.equal(await h.confirm('Really?'), false);
+  assert.equal(asked.length, 0, 'the front end is never even reached');
+
+  // Nothing installed at all — a harness built in a test, or a non-TTY run.
+  const bare = loaderHarness();
+  assert.equal(await bare.h.confirm('Really?'), false);
+  assert.equal(await bare.h.choose('Which?', ['a', 'b']), undefined);
+  bare.close();
+  close();
+});
+
+test('choose returns the picked option, and undefined when nothing is asked', async () => {
+  const { h, close } = loaderHarness();
+  const asked = fakeInteraction(h, 'beta');
+  assert.equal(h.canPrompt, true);
+  assert.equal(await h.choose('Which model?', ['alpha', 'beta']), 'beta');
+  assert.deepEqual(asked[0].options, ['alpha', 'beta'], 'options pass through untouched');
+
+  // Cancel, and an empty option list: both mean "no answer", not a crash.
+  const cancelled = loaderHarness();
+  fakeInteraction(cancelled.h, undefined);
+  assert.equal(await cancelled.h.choose('Which?', ['alpha']), undefined);
+  assert.equal(await cancelled.h.choose('Which?', []), undefined);
+  cancelled.close();
+  close();
 });
 
 test('the bundled assets/plugins tree discovers the built-in plugins', () => {

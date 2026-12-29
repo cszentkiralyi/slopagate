@@ -66,6 +66,8 @@ incomplete — fix `src/lib/plugin-context.js`, don't add a bundling workaround.
 | `ctx.config.get(key)`, `ctx.config.keys()` | the whole config, by full dot path |
 | `ctx.harness` | the Harness instance |
 | `ctx.ui.message(content)` | console output, prefixed `[name]` |
+| `ctx.ui.choose(question, options)` | ask which one; `undefined` if nobody can answer |
+| `ctx.ui.confirm(question)` | yes/no as a boolean — `false` when headless or cancelled |
 | `ctx.nudge(text)` | ephemeral reminder (see below) |
 | `ctx.message(textOrMsg)` | standing context message (see below) |
 
@@ -107,10 +109,17 @@ Report progress there and return the result string; never reach for
 `ctx.harness` to emit it yourself, and never pass a status object to
 `PluginContext.ui.message`, which is text-only.
 
+Only `PluginContext` can ask the user anything — `ctx.ui.choose(question,
+options)` takes strings or `{ label, value }` and resolves to the picked
+value, `ctx.ui.confirm(question)` is a yes/no on top of it. Both are async
+and both answer `undefined`/`false` when there is no interactive front end
+(piped stdin, `--print`, tests), so a plugin never needs to detect headless
+mode; it just has to decide what "no answer" means for it.
+
 Slash commands get a `CommandContext` of their own — `args`, `config`
 (`get`/`set`), `events`, `hooks`, `harness`, and `ui.message(string)`;
 `cmdCtx.ui.message` is the only output channel there, so a command prints
-its result as text. A command registers as
+its result as text and gets no picker. A command registers as
 `{ name, hint?, silent?, handler?, config?, toggle? }`.
 
 You don't have to hand-roll an argument parser or a picker — declare the

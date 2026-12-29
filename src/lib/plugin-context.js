@@ -38,8 +38,15 @@ class PluginContext {
     this.commands = this.#makeScopedCommands();
     this.ui = {
       message: (content) => harness.emitCommandMessage(`[${plugin.name}] ${content}`),
-      confirm: null, // Phase 6: wire to a real confirmation flow
-      choose: null
+      /* Ask the user one of several things. Options are strings or
+       * { label, value }; resolves to the picked value, or undefined if the
+       * user cancelled or there's no interactive front end to ask (headless
+       * runs, tests). Never throws for "can't ask" — check for undefined. */
+      choose: (question, options) => harness.choose(question, options),
+      /* Yes/No. false when the user said no, cancelled, or nobody was there
+       * to answer, so a plugin can act on the boolean without special-casing
+       * the headless path. */
+      confirm: (question) => harness.confirm(question)
     };
   }
 
