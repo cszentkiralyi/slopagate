@@ -86,8 +86,8 @@ class Harness {
    * in the TUI replay.
    */
   saveSession() {
-    // One hidden record per non-empty state store, appended after the
-    // transcript. State records never enter the live context.
+    // One hidden+clientOnly record per non-empty state store, appended
+    // after the transcript. State records never enter the live context.
     const todoTool = this.toolbox?.all().find(t => t.name === 'Todo');
     if (todoTool?.todos) this.#todoState.set('todos', todoTool.todos);
     const states = [this.#todoState, ...this.#loadedPlugins.map(p => p.state).filter(Boolean)];
@@ -902,17 +902,17 @@ class Harness {
 
   /* Scan ~/.slopagate/plugins and ./.slopagate/plugins and load anything
    * found. Called at startup and via /plugins reload. */
-  /* Pull plugin-state records out of the loaded session transcript. The
-   * hidden records are removed from the live context (they're re-appended
-   * from the state stores on save); anything else marked hidden or
-   * clientOnly is also stripped. */
+  /* Pull plugin-state records out of the loaded session transcript. State
+   * records are clientOnly bookkeeping — removed from the live context
+   * (they're re-appended from the state stores on save). Other hidden
+   * messages (e.g. compaction summaries) are model-facing and stay. */
   #restorePluginStates() {
     const messages = this.session?.context?.messages;
     if (!Array.isArray(messages)) return;
     for (let i = messages.length - 1; i >= 0; i--) {
       const msg = messages[i];
       if (!PluginState.isRecord(msg)) {
-        if (msg.hidden || msg.clientOnly) messages.splice(i, 1);
+        if (msg.clientOnly) messages.splice(i, 1);
         continue;
       }
       // Pre-Phase-4 todo snapshots keep the [Todo] label; the new mechanism

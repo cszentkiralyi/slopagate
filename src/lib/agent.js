@@ -200,7 +200,9 @@ class Agent {
     // Client-only messages (turn boundaries) exist for the UI and must never
     // reach the endpoint: the payload is a whitelist of API fields, so an
     // unknown role would go out as-is and the endpoint would reject it.
-    const toAgent = context.messages.filter(msg => !msg?.clientOnly && !msg?.hidden);
+    // hidden means "not shown in the TUI" (e.g. compaction summaries) — those
+    // still go to the model. Only clientOnly records are excluded from the wire.
+    const toAgent = context.messages.filter(msg => !msg?.clientOnly);
     const API_MESSAGE_KEYS = new Set(['role', 'content', 'tool_calls', 'tool_name', 'reasoning_content', 'tool_call_id']);
     const filterMsg = (msg) => {
       const filtered = {};

@@ -5,6 +5,21 @@ const os = require('node:os');
 const path = require('node:path');
 const PluginState = require('../src/lib/plugin-state.js');
 const SessionManager = require('../src/lib/session-manager.js');
+const Context = require('../src/lib/context.js');
+
+/* Flag semantics: hidden = invisible to the USER (TUI replay), clientOnly =
+ * invisible to the MODEL (dropped from the wire payload). They are
+ * independent; a plugin-state record is both. */
+test('flag semantics: hidden stays on the wire, clientOnly does not', (t) => {
+  const hiddenOnly = { role: 'user', content: '<compaction-summary>keep me</compaction-summary>', hidden: true };
+  const clientOnly = { role: 'user', content: '[plugin:demo] state', hidden: true, clientOnly: true };
+  const normal = { role: 'user', content: 'hi' };
+
+  const wireEstimate = Context.wireEstimate([hiddenOnly, clientOnly, normal]);
+  const expected = Context.estimate(JSON.stringify(Context.wireMessage(hiddenOnly)))
+                 + Context.estimate(JSON.stringify(Context.wireMessage(normal)));
+  assert.equal(wireEstimate, expected);
+});
 
 test('PluginState: basic KV round-trip through a record', (t) => {
   const s = new PluginState('demo');

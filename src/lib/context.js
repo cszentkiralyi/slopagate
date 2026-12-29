@@ -440,10 +440,10 @@ class Context {
   // model's tokenizer sees.
   static wireEstimate(ms) {
     if (!ms || !ms.length) return 0;
-    // Mirrors the Agent's payload drop: clientOnly and hidden messages never
-    // ship, so they must not count toward the estimate either.
+    // Mirrors the Agent's payload drop: clientOnly records never ship, so
+    // they must not count toward the estimate either.
     return ms
-      .filter(m => !m?.clientOnly && !m?.hidden)
+      .filter(m => !m?.clientOnly)
       .reduce((sum, m) => sum + Context.estimate(JSON.stringify(Context.wireMessage(m))), 0);
   }
   static aggressionLevel(ctx_win) {

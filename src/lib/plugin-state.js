@@ -4,8 +4,9 @@ const { Logger } = require('../util.js');
  *
  * Serialized as a single hidden JSONL record per save:
  *   { role: 'user', content: '[plugin:<name>] ...', hidden: true, clientOnly: true }
- * - hidden:     never drawn in the TUI replay
+ * - hidden:     never drawn in the TUI replay (user-facing invisibility)
  * - clientOnly: dropped by the Agent before the payload goes to the endpoint
+ *               (model-facing invisibility; also excluded from wire estimates)
  * The trailing record is replaced (not appended) on every save and is the
  * single source of truth: on load, records are extracted for restore and
  * removed from the loaded messages.
