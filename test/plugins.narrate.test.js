@@ -1,9 +1,10 @@
 const test = require('node:test');
 const Hooks = require('../src/lib/hooks.js');
-const { activate } = require('../src/lib/plugins/narrate.js');
+const { activate } = require('../assets/plugins/narrate/index.js');
 
 /* Minimal stand-in for PluginContext: records hooks so the test can strip
- * them between cases (Hooks is a global singleton). */
+ * them between cases (Hooks is a global singleton). Threshold comes from
+ * ctx.config like a real plugin. */
 function makeHarness(options = {}) {
   const nudges = [];
   const registered = [];
@@ -14,9 +15,10 @@ function makeHarness(options = {}) {
       once: () => {},
       off: () => {}
     },
+    config: { get: (key) => (key === 'narration_threshold' ? options.threshold : undefined) },
     nudge: (m) => nudges.push(m)
   };
-  activate(ctx, options);
+  activate(ctx);
   return { nudges, ctx, cleanup: () => { for (const r of registered) Hooks.off(r.name, r.fn); } };
 }
 

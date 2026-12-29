@@ -559,6 +559,28 @@ class Program {
       } catch (err) { /* no bundled skills */ }
     }
     
+    // Binary fallback: bundled plugins as assets. Extract each plugin dir to
+    // the data dir (require() needs real files) and hand the harness a scan
+    // dir list: user, project, then bundled — later wins on conflicts.
+    this.pluginDirs = [
+      path.join(os.homedir(), '.slopagate', 'plugins'),
+      path.join(process.cwd(), '.slopagate', 'plugins')
+    ];
+    if (sea.isSea()) {
+      try {
+        const pluginKeys = sea.getAssetKeys().filter(k => k.startsWith('plugins/'));
+        if (pluginKeys.length > 0) {
+          const bundledDir = path.join(os.homedir(), '.slopagate', 'plugins-bundled');
+          for (const key of pluginKeys) {
+            const dest = path.join(bundledDir, key);
+            fsSync.mkdirSync(path.dirname(dest), { recursive: true });
+            fsSync.writeFileSync(dest, sea.getAsset(key));
+          }
+          this.pluginDirs.push(bundledDir);
+        }
+      } catch (err) { /* no bundled plugins */ }
+    }
+
     // Log skill loading metrics
     const metadataText = this.skills.names.map(name => {
       const skill = this.skills.get(name);
@@ -705,6 +727,11 @@ class Program {
       skills: this.skills,
       userScopes
     });
+    // Plugin scan dirs: in dev the project dir may contain a plugins/
+    // directory (users symlink it to assets/plugins, like skills); in the
+    // SEA binary bundled plugin assets are extracted to the data dir and
+    // injected via pluginDirs.
+    if (this.pluginDirs?.length) this.harness.setPluginDirs(this.pluginDirs);
     // Auto-clean old sessions on startup
     this.harness.sessionManager.cleanup({ maxCount: 20 });
 

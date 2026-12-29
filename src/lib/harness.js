@@ -29,7 +29,6 @@ const Agent = require('../lib/agent.js');
 const PluginManager = require('./plugin-manager.js');
 const PluginState = require('./plugin-state.js');
 const { PluginContext } = require('./plugin-context.js');
-const NarrationPlugin = require('./plugins/narrate.js');
 
 class Harness {
   static TOOL_TIMEOUT = 15 * 1000;
@@ -57,6 +56,14 @@ class Harness {
   #loadedPlugins = [];  // [{ name, handle, ctx, state }] active plugin instances
   #pluginStates = new Map();  // plugin name -> PluginState, restored from the session
   #todoState = new PluginState('todo');  // built-in Todo tool's session state
+  // Scan order, later wins: user, project, bundled. Built-in plugin dirs
+  // are injected via setPluginDirs(); in dev the project dir is a symlink
+  // to assets/plugins, in the SEA binary bundled dirs are extracted and
+  // injected as real paths.
+  #pluginDirs = [
+    path.join(process.env.HOME || '', '.slopagate', 'plugins'),
+    path.join(process.cwd(), '.slopagate', 'plugins')
+  ];
   
   get inputTokens() { return this.#inputTokens; }
   
@@ -309,13 +316,7 @@ class Harness {
       abortController: null
     });
     
-    // Built-in plugins, activated like third-party ones but bypassing the
-    // manifest scan. Narration: nudges the model after long silent
-    // stretches of successful tool calls (see lib/plugins/narrate.js).
     this.#loadedPlugins = [];
-    if (this.config.get('narration_plugin', true)) {
-      this.loadBuiltinPlugin(NarrationPlugin, 'narration', this.config.get('narration_threshold', 8));
-    }
     this.#restorePluginStates();
     this.loadPlugins();
 
@@ -878,30 +879,6 @@ class Harness {
   
  
 
-  /* Instantiate a plugin module through a scoped PluginContext. activate(ctx,
-   * options) may return { dispose() }; it's tracked for unloadPlugins(). */
-  loadBuiltinPlugin(mod, name, options) {
-    const ctx = new PluginContext({
-      plugin: { name },
-      harness: this,
-      toolbox: this.toolbox,
-      commands: this.commands,
-      config: this.config
-    });
-    const activate = typeof mod === 'function' ? mod : mod && mod.activate;
-    let handle = null;
-    try {
-      handle = activate(ctx, options) || null;
-    } catch (err) {
-      Logger.log(`plugin ${name} threw during activate: ${err.message}`);
-      ctx.dispose();
-      return;
-    }
-    this.#loadedPlugins.push({ name, handle, ctx });
-  }
-
-  /* Scan ~/.slopagate/plugins and ./.slopagate/plugins and load anything
-   * found. Called at startup and via /plugins reload. */
   /* Pull plugin-state records out of the loaded session transcript. State
    * records are clientOnly bookkeeping — removed from the live context
    * (they're re-appended from the state stores on save). Other hidden
@@ -938,23 +915,32 @@ class Harness {
     }
   }
 
+  /* Scan user/project/bundled plugin dirs and load everything found.
+   * Bundled plugins (assets/plugins) are injected by the entry point; in
+   * dev the project dir is a symlink to the same tree, and in the SEA
+   * binary bundled dirs are injected as real paths the harness creates.
+   * Later dirs win on name conflicts (bundled < project < user). */
   loadPlugins() {
     // Scan first so the manager's duplicate/manifest warnings fire before
     // any activation output; loading below handles require/activate errors.
     const manager = new PluginManager({
-      warn: (msg) => this.emitCommandMessage(msg)
+      warn: (msg) => this.emitCommandMessage(msg),
+      dirs: this.#pluginDirs
     });
     for (const entry of manager.discover()) {
-      const name = `plugin:${entry.name}`;
+      if (entry.name === 'narrate' && !this.config.get('narration_plugin', true)) continue;
+      // Restore persisted state before instantiation so plugins see it.
+      const state = this.#pluginStates.get(entry.name) || new PluginState(entry.name);
       const ctx = new PluginContext({
         plugin: { name: entry.name },
         harness: this,
         toolbox: this.toolbox,
         commands: this.commands,
-        config: this.config
+        config: this.config,
+        state
       });
-      // Third-party plugins receive the PluginContext (plus their config
-      // sub-object in Phase 6) — nothing else.
+      // Plugins receive the PluginContext (plus their config sub-object in
+      // Phase 6) — nothing else.
       let mod;
       try {
         mod = require(entry.main);
@@ -968,11 +954,9 @@ class Harness {
         this.emitCommandMessage(`plugin "${entry.name}" does not export activate()`);
         continue;
       }
-      // Restore persisted state before instantiation so plugins see it.
-      const state = this.#pluginStates.get(entry.name) || new PluginState(entry.name);
       let handle = null;
       try {
-        handle = init(ctx, { state }) || null;
+        handle = init(ctx) || null;
       } catch (err) {
         Logger.log(`plugin ${entry.name} threw during activate: ${err.message}`);
         this.emitCommandMessage(`plugin "${entry.name}" failed to activate`);
@@ -980,6 +964,12 @@ class Harness {
       }
       this.#loadedPlugins.push({ name: entry.name, handle, ctx, state });
     }
+  }
+
+  /* Replace the default scan dirs with injected ones (entry point sets
+   * bundled dirs from the SEA assets). Later entries win on conflicts. */
+  setPluginDirs(dirs) {
+    this.#pluginDirs = dirs;
   }
 
   /* Tear down all plugins: their handles' dispose(), then every scoped

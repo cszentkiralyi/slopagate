@@ -15,18 +15,26 @@ class Toolbox {
     if (tools) tools.forEach(t => this.register(t));
   }
 
-  register(tool) {
-    if (this._tools.has(tool.name) && this._tools.get(tool.name)) return;
+  /* First registration wins on name collisions (core tools beat plugin
+   * tools, which are loaded in scan order); the loser is skipped with a
+   * warning rather than silently shadowing. owner attributes the winner. */
+  register(tool, owner) {
+    if (this._tools.has(tool.name) && this._tools.get(tool.name)) {
+      const winner = this.#registrations.find(r => r.name === tool.name);
+      Logger.warn(`tool "${tool.name}" already registered (owner: ${winner?.owner || 'core'}) — ignoring duplicate`);
+      return false;
+    }
 
     this._tools.set(tool.name, tool);
-    this.#registrations.push({ name: tool.name });
+    this.#registrations.push({ name: tool.name, owner });
 
     // One tool:call listener for the whole toolbox; per-registration tracking
-    // below keeps it orphan-free when tools are unregistered.
+    // above keeps it orphan-free when tools are unregistered.
     if (!this.#toolCallBound) {
       this.#toolCallBound = ({ id, name, args, temppath, config }) => this.#onToolCall({ id, name, args, temppath, config });
       Events.on('tool:call', this.#toolCallBound);
     }
+    return true;
   }
 
   async #onToolCall({ id, name, args, temppath, config }) {

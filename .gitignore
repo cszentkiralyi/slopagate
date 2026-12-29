@@ -3,6 +3,7 @@
 
 # slopagate artifacts
 .slop/memory/
+.slopagate/
 TODO.md
 PLAN.md
 

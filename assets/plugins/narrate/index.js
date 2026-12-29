@@ -13,14 +13,14 @@
  * - Once the threshold is reached, queues a nudge via ctx.nudge and
  *   resets, so silence that continues can trip the nudge again.
  *
- * Activated by the harness like any plugin: activate(ctx, options)
- * registers hooks on the scoped ctx.hooks (try/catch'd, auto-removed
- * on dispose) and talks back only through ctx.nudge.
+ * Activated by the harness like any plugin: activate(ctx) registers hooks
+ * on the scoped ctx.hooks (try/catch'd, auto-removed on dispose), talks
+ * back only through ctx.nudge, and reads its threshold from the config.
  */
 const DEFAULT_THRESHOLD = 8;
 
-function activate(ctx, options = {}) {
-  const threshold = options.threshold ?? DEFAULT_THRESHOLD;
+function activate(ctx) {
+  const threshold = ctx.config.get('narration_threshold') ?? DEFAULT_THRESHOLD;
   let silentToolCalls = 0;
   let spokeThisIteration = false;
 

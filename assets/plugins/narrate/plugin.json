@@ -1,0 +1,6 @@
+{
+  "name": "narrate",
+  "main": "index.js",
+  "version": "0.1.0",
+  "description": "Nudges the model to narrate after long silent tool-call stretches."
+}

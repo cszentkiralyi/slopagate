@@ -23,14 +23,16 @@ class PluginContext {
   #toolbox;
   #commands;
   #config;
+  #state;
   #disposed = false;
 
-  constructor({ plugin, harness, toolbox, commands, config }) {
+  constructor({ plugin, harness, toolbox, commands, config, state }) {
     this.#plugin = plugin;
     this.#harness = harness;
     this.#toolbox = toolbox;
     this.#commands = commands;
     this.#config = config;
+    this.#state = state;
     this.hooks = this.#makeScopedHooks();
     this.tools = this.#makeScopedTools();
     this.commands = this.#makeScopedCommands();
@@ -44,6 +46,12 @@ class PluginContext {
   /* The plugin's name, for log/error attribution. */
   get name() { return this.#plugin.name; }
 
+  /* This plugin's persisted key/value store (PluginState). Values must
+   * survive JSON round-tripping and the store is size-capped; the harness
+   * snapshots it into the session log on save and restores it before
+   * instantiate. */
+  get state() { return this.#state; }
+
   /* Read-only access to the full config. Plugins get their own sub-object via
    * PluginConfig (Phase 6); this is the escape hatch for shared settings. */
   get config() {
@@ -55,6 +63,15 @@ class PluginContext {
   }
 
   get harness() { return this.#harness; }
+
+  /* The memory store for this project's .slopagate/memory directory:
+   * list/read/write/delete/search over the markdown files, same as the
+   * built-in Memory tool uses. Plugins never require lib/memory.js. */
+  get memory() {
+    const Memory = require('./memory.js');
+    const dir = this.#config.get('slop_dir');
+    return new Memory(dir ? { slopDir: dir } : this.#config);
+  }
 
   /* harness.nudge() is the sanctioned way for a plugin to inject a message. */
   get nudge() { return (content) => this.#harness.nudge(content); }
@@ -109,8 +126,8 @@ class PluginContext {
         }
         const PluginTool = require('../tools/plugin-tool.js');
         const tool = new PluginTool(spec);
-        this.#toolbox.register(tool);
-        this.#registrations.tools.push({ name: spec.name });
+        const registered = this.#toolbox.register(tool, `plugin:${this.#plugin.name}`);
+        if (registered) this.#registrations.tools.push({ name: spec.name });
       }
     };
   }

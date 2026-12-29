@@ -4,30 +4,41 @@ const path = require('node:path');
 const DIR_NAME = 'plugins';
 const MANIFEST_NAME = 'plugin.json';
 
-/* Scan ~/.slopagate/plugins and ./.slopagate/plugins. Project plugins
- * shadow user plugins with the same name. A plugin is one directory
- * containing a plugin.json manifest:
+/* Scan plugin directories, later ones winning on name conflicts:
+ *
+ *   1. ~/.slopagate/plugins          (user)
+ *   2. ./.slopagate/plugins          (project; dev symlinks this to assets/plugins)
+ *   3. assets/plugins (bundled)      (built-ins; injected by the harness)
+ *
+ * A plugin is one directory containing a plugin.json manifest:
  *
  *   { "name": "example",            // required, [a-z0-9-]+
  *     "main": "index.js",           // required, relative to plugin dir
  *     "version": "1.0.0" }          // optional
  *
- * User plugins are trusted-local code: they run in-process via require()
- * and are expected to limit themselves to PluginContext + Node builtins
+ * Plugins are trusted-local code: they run in-process via require() and
+ * are expected to limit themselves to PluginContext + Node builtins
  * (internal requires are an unsupported contract violation, not enforced). */
 class PluginManager {
   #warn;
+  #dirs;
 
-  /* warn(message) — surfaces problems to the user (via ui.message). */
-  constructor({ warn = () => {} } = {}) {
+  /* dirs: override the scanned directories (later wins). Default is the
+   * user and project plugin dirs. warn(message) surfaces problems to the
+   * user (via ui.message). */
+  constructor({ warn = () => {}, dirs } = {}) {
     this.#warn = warn;
+    this.#dirs = dirs || [
+      path.join(process.env.HOME || '', '.slopagate', DIR_NAME),
+      path.join(process.cwd(), '.slopagate', DIR_NAME)
+    ];
   }
 
-  /* Returns [{ name, dir, main, version }] with user dir scanned first and
-   * project dir overriding same-named entries. */
+  /* Returns [{ name, dir, main, version }] with later dirs overriding
+   * same-named entries from earlier ones. */
   discover() {
     const found = new Map();
-    for (const dir of this.#dirs()) {
+    for (const dir of this.#dirs) {
       for (const entry of this.#scanDir(dir)) {
         if (found.has(entry.name)) {
           this.#warn(`plugin "${entry.name}" in ${dir} overrides ${found.get(entry.name).dir}`);
@@ -36,13 +47,6 @@ class PluginManager {
       }
     }
     return Array.from(found.values());
-  }
-
-  #dirs() {
-    return [
-      path.join(process.env.HOME || '', '.slopagate', DIR_NAME),
-      path.join(process.cwd(), '.slopagate', DIR_NAME)
-    ];
   }
 
   #scanDir(dir) {

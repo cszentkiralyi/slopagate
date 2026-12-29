@@ -14,6 +14,8 @@
     "skills/code-review/SKILL.md": "assets/skills/code-review/SKILL.md",
     "skills/introspection/SKILL.md": "assets/skills/introspection/SKILL.md",
     "skills/introspection/authoring-skills.md": "assets/skills/introspection/authoring-skills.md",
-    "skills/introspection/session-history.md": "assets/skills/introspection/session-history.md"
+    "skills/introspection/session-history.md": "assets/skills/introspection/session-history.md",
+    "plugins/narrate/plugin.json": "assets/plugins/narrate/plugin.json",
+    "plugins/narrate/index.js": "assets/plugins/narrate/index.js"
   }
 }
