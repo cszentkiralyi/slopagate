@@ -27,6 +27,7 @@ const ActivateSkillTool = require('../tools/activate-skill.js');
 const TodoTool = require('../tools/todo.js');
 const Agent = require('../lib/agent.js');
 const PluginManager = require('./plugin-manager.js');
+const PluginState = require('./plugin-state.js');
 const { PluginContext } = require('./plugin-context.js');
 const NarrationPlugin = require('./plugins/narrate.js');
 
@@ -53,7 +54,9 @@ class Harness {
   #dedupThreshold = 0.8;
   #pendingNudges = new Set();  // Deduped set of pending nudge messages
   #pendingAmbientReminders = new Set();  // Deduped set of pending ambient reminder messages
-  #loadedPlugins = [];  // [{ name, handle }] active plugin instances
+  #loadedPlugins = [];  // [{ name, handle, ctx, state }] active plugin instances
+  #pluginStates = new Map();  // plugin name -> PluginState, restored from the session
+  #todoState = new PluginState('todo');  // built-in Todo tool's session state
   
   get inputTokens() { return this.#inputTokens; }
   
@@ -83,14 +86,18 @@ class Harness {
    * in the TUI replay.
    */
   saveSession() {
-    const todoTool = this.toolbox?.get('Todo');
-    const snapshot = todoTool?.snapshot;
-    // Persist the snapshot as a trailing record without adding it to the
-    // live context (it would otherwise accumulate across saves).
-    const extra = snapshot
-      ? [{ role: 'user', content: `[Todo]\n${snapshot}`, hidden: true }]
-      : null;
-    return this.sessionManager.saveSession(this.session, extra);
+    // One hidden record per non-empty state store, appended after the
+    // transcript. State records never enter the live context.
+    const todoTool = this.toolbox?.all().find(t => t.name === 'Todo');
+    if (todoTool?.todos) this.#todoState.set('todos', todoTool.todos);
+    const states = [this.#todoState, ...this.#loadedPlugins.map(p => p.state).filter(Boolean)];
+    const extra = [];
+    for (const state of states) {
+      if (state.empty) continue;
+      const record = state.serialize();
+      if (record) extra.push({ ...record, pluginName: state.name });
+    }
+    return this.sessionManager.saveSession(this.session, extra.length ? extra : null);
   }
   
   /**
@@ -309,6 +316,7 @@ class Harness {
     if (this.config.get('narration_plugin', true)) {
       this.loadBuiltinPlugin(NarrationPlugin, 'narration', this.config.get('narration_threshold', 8));
     }
+    this.#restorePluginStates();
     this.loadPlugins();
 
     // Register hook handler to persist messages to session context.
@@ -894,6 +902,42 @@ class Harness {
 
   /* Scan ~/.slopagate/plugins and ./.slopagate/plugins and load anything
    * found. Called at startup and via /plugins reload. */
+  /* Pull plugin-state records out of the loaded session transcript. The
+   * hidden records are removed from the live context (they're re-appended
+   * from the state stores on save); anything else marked hidden or
+   * clientOnly is also stripped. */
+  #restorePluginStates() {
+    const messages = this.session?.context?.messages;
+    if (!Array.isArray(messages)) return;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (!PluginState.isRecord(msg)) {
+        if (msg.hidden || msg.clientOnly) messages.splice(i, 1);
+        continue;
+      }
+      // Pre-Phase-4 todo snapshots keep the [Todo] label; the new mechanism
+      // stores todos under the 'todo' state name.
+      const name = msg.pluginName
+        || (msg.content.startsWith('[Todo]') ? 'todo' : PluginState.nameOf(msg));
+      if (name && !this.#pluginStates.has(name)) {
+        const data = msg.data
+          ? { ...msg.data }
+          : { todos: msg.content.replace(/^\[Todo\]\n?/, '').split('\n') };
+        this.#pluginStates.set(name, PluginState.fromRecord({ ...msg, pluginName: name, data }));
+      }
+      messages.splice(i, 1);
+    }
+    // The Todo tool is core, not a plugin: hand it its state directly.
+    const todoState = this.#pluginStates.get('todo');
+    if (todoState) {
+      this.#todoState = todoState;
+      const todos = todoState.get('todos');
+      if (Array.isArray(todos)) {
+        this.toolbox?.all().find(t => t.name === 'Todo')?.restore?.(todos);
+      }
+    }
+  }
+
   loadPlugins() {
     // Scan first so the manager's duplicate/manifest warnings fire before
     // any activation output; loading below handles require/activate errors.
@@ -924,15 +968,17 @@ class Harness {
         this.emitCommandMessage(`plugin "${entry.name}" does not export activate()`);
         continue;
       }
+      // Restore persisted state before instantiation so plugins see it.
+      const state = this.#pluginStates.get(entry.name) || new PluginState(entry.name);
       let handle = null;
       try {
-        handle = init(ctx) || null;
+        handle = init(ctx, { state }) || null;
       } catch (err) {
         Logger.log(`plugin ${entry.name} threw during activate: ${err.message}`);
         this.emitCommandMessage(`plugin "${entry.name}" failed to activate`);
         continue;
       }
-      this.#loadedPlugins.push({ name: entry.name, handle, ctx });
+      this.#loadedPlugins.push({ name: entry.name, handle, ctx, state });
     }
   }
 

@@ -37,9 +37,15 @@ Best practices: call with mode "edit" to set the full list, and "view" to check 
     return this.#todos.map(i => i.trim()).join('\n');
   }
 
-  /** The current todo list, formatted the same way the ambient reminder renders it. */
-  get snapshot() {
-    return this.#todos.length > 0 ? this.#getCompactList() : null;
+  /** Current todo items (raw list), or null when empty. Used by session
+   * persistence to snapshot plugin state. */
+  get todos() {
+    return this.#todos.length > 0 ? [...this.#todos] : null;
+  }
+
+  /** Restore a todo list from a session snapshot (Phase 5 wires the reload). */
+  restore(todos) {
+    if (Array.isArray(todos)) this.#todos = todos.map(i => String(i).trim()).filter(Boolean);
   }
 
   #logNudgeResponse(mutationCount) {
