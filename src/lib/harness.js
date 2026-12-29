@@ -343,7 +343,7 @@ class Harness {
     });
     
     this.#loadedPlugins = [];
-    this.#restorePluginStates();
+    this.restorePluginStates();
     this.loadPlugins();
 
     // Register hook handler to persist messages to session context.
@@ -928,8 +928,9 @@ class Harness {
    * (they're re-appended from the state stores on save). Everything else
    * stays: hidden messages (e.g. compaction summaries) are model-facing, and
    * other clientOnly records (e.g. turn_end markers) exist for the UI and are
-   * re-drawn from the transcript on replay. */
-  #restorePluginStates() {
+   * re-drawn from the transcript on replay. Exposed for tests: the transcript
+   * walk is what decides which records survive a load. */
+  restorePluginStates() {
     const messages = this.session?.context?.messages;
     if (!Array.isArray(messages)) return;
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -1012,8 +1013,9 @@ class Harness {
   /* Re-hand the agent the live toolbox contents. The agent captures its tool
    * list once at construction, but plugins register (and dispose unregisters)
    * tools after that, so the list the model is sent must be refreshed each
-   * turn — otherwise a plugin's tools never reach the wire. */
-  #syncAgentTools() {
+   * turn — otherwise a plugin's tools never reach the wire. Exposed for
+   * tests: this is the seam between the live toolbox and what the model sees. */
+  syncAgentTools() {
     if (this.agent && this.toolbox) this.agent.tools = this.toolbox.all();
   }
 
@@ -1034,6 +1036,13 @@ class Harness {
       }
     }
     this.#loadedPlugins = [];
+  }
+
+  /* The plugins currently loaded — name, activation handle, scoped context and
+   * storage — for diagnostics (/plugins, tests that need to look inside a
+   * plugin rather than only at its effects). */
+  get loadedPlugins() {
+    return this.#loadedPlugins;
   }
 
   /* Names of the plugins currently loaded, for diagnostics. */
@@ -1087,7 +1096,7 @@ class Harness {
     // The agent starts the clock as the turn really begins; keep ours if the
     // turn was already running (beginTurn only ever moves it forward).
     this.beginTurn();
-    this.#syncAgentTools();
+    this.syncAgentTools();
     let response = await this.agent.startTurn(event.message, turnController, ctx);
     this.#logTurnStats();
     if (response.aborted) {

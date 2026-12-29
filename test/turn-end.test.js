@@ -156,6 +156,34 @@ test('beginTurn is idempotent and endTurn resets the clock', () => {
   assert.ok(h.endTurn().elapsed === 0, 'endTurn clears the clock');
 });
 
+test('a session that carries both plugin state and a turn marker survives a round trip', () => {
+  // #restorePluginStates() runs on every load and is meant to strip only the
+  // plugin-state bookkeeping records. It once removed *every* clientOnly
+  // message, so resuming a session silently deleted all turn_end markers —
+  // and the next save wrote the shortened transcript back permanently.
+  const { h, messages } = boundaryHarness();
+  const marker = { role: 'turn_end', clientOnly: true, turnEnd: { elapsed: 12, at: 1, phrase: null } };
+  const summary = { role: 'user', content: '<summary>compacted</summary>', hidden: true };
+  const state = {
+    role: 'user', content: '[plugin:todo] state', hidden: true, clientOnly: true,
+    pluginName: 'todo', data: { todos: ['a'] }
+  };
+  messages.push(
+    { role: 'user', content: 'hi' }, marker, summary, state,
+    { role: 'assistant', content: 'hello' }
+  );
+
+  h.restorePluginStates();
+
+  assert.ok(messages.includes(marker), 'the turn marker survives');
+  assert.ok(messages.includes(summary), 'hidden model-facing messages survive');
+  assert.ok(!messages.includes(state), 'the plugin-state record is removed');
+  // The restored record is what a plugin's storage is seeded from on load.
+  const PluginState = require('../src/lib/plugin-state.js');
+  assert.ok(PluginState.isRecord(state), 'the fixture is a real plugin-state record');
+  assert.equal(state.data.todos.join(), 'a');
+});
+
 test('the agent never sends a client-only message to the endpoint', () => {
   // Tripwire for the whitelist in sendToEndpoint: an unknown role would go out
   // verbatim (the filter keeps only API field names) and the endpoint would
@@ -200,6 +228,34 @@ test('a stored session with no turn markers still replays', () => {
     ]
   });
   assert.deepEqual(lines, ['\u001b[38:5:117m❯ hi\u001b[0m', 'hello']);
+});
+
+test('tools registered after construction still reach the model', () => {
+  // The agent captured its tool list once, in the constructor — before
+  // loadPlugins() ran. Every plugin tool (todo, memory, narrate) was therefore
+  // missing from the payload sent to the model, which is how the whole plugin
+  // system looked like it worked while contributing nothing.
+  const { h } = boundaryHarness();
+  const Toolbox = require('../src/lib/toolbox.js');
+  const Tool = require('../src/tools/tool.js');
+  const stub = (name) => Object.assign(new Tool({ harness: h }), { name, parameters: {} });
+
+  h.toolbox = new Toolbox(h, [stub('Read')]);
+  h.agent = { tools: h.toolbox.all() };
+
+  const sentNames = () => h.agent.tools.map((t) => t.spec.function.name);
+  assert.deepEqual(sentNames(), ['Read'], 'starts with the core tools');
+
+  // A plugin registers after the harness (and its agent) were built.
+  h.toolbox.register(stub('Todo'), 'plugin:todo');
+  assert.deepEqual(h.toolbox.names(), ['Read', 'Todo'], 'toolbox has it');
+
+  h.syncAgentTools();
+  assert.deepEqual(sentNames(), ['Read', 'Todo'], 'the agent sends it too');
+
+  h.toolbox.unregister('Todo');
+  h.syncAgentTools();
+  assert.deepEqual(sentNames(), ['Read'], 'and unregisters take effect');
 });
 
 test('resume hands the marker to the interface with its role', () => {

@@ -1,0 +1,273 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const PluginManager = require('../src/lib/plugin-manager.js');
+
+/* Discovery is the gate in front of everything else: one broken plugin must
+ * cost one plugin, not the whole load. */
+function scratch() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'slop-plugins-'));
+}
+
+function plugin(root, dirname, manifest, { main = 'index.js', mainSource } = {}) {
+  const dir = path.join(root, dirname);
+  fs.mkdirSync(dir, { recursive: true });
+  if (manifest !== null) fs.writeFileSync(path.join(dir, 'plugin.json'), JSON.stringify(manifest));
+  if (mainSource !== null) fs.writeFileSync(path.join(dir, main), mainSource || 'module.exports = {};');
+  return dir;
+}
+
+/* Scratch dirs live inside one root so a nested test can point at both a
+ * user-level and a project-level plugin dir without touching $HOME. */
+function scan(dirs) {
+  const warnings = [];
+  const entries = new PluginManager({ warn: (m) => warnings.push(m), dirs }).discover();
+  return { entries, warnings };
+}
+
+test('a valid plugin is discovered with an absolute main path', () => {
+  const root = scratch();
+  const dir = plugin(root, 'demo', { name: 'demo', main: 'index.js', version: '1.2.3' });
+
+  const { entries, warnings } = scan([root]);
+  assert.equal(warnings.length, 0);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].name, 'demo');
+  assert.equal(entries[0].version, '1.2.3');
+  assert.equal(entries[0].main, path.join(dir, 'index.js'));
+  assert.ok(path.isAbsolute(entries[0].main), 'main is resolved against the plugin dir');
+  assert.equal(entries[0].dir, dir);
+});
+
+test('a missing or empty plugin dir is not an error', () => {
+  const root = scratch();
+  const { entries, warnings } = scan([path.join(root, 'nope'), root]);
+  assert.equal(entries.length, 0);
+  assert.equal(warnings.length, 0);
+});
+
+test('a plain directory with no manifest is skipped silently', () => {
+  const root = scratch();
+  fs.mkdirSync(path.join(root, 'not-a-plugin'), { recursive: true });
+  const { entries, warnings } = scan([root]);
+  assert.equal(entries.length, 0);
+  assert.equal(warnings.length, 0, 'only real problems get a warning');
+});
+
+test('one bad manifest is skipped and the rest still load', () => {
+  const root = scratch();
+  plugin(root, 'good-a', { name: 'good-a', main: 'index.js' });
+  fs.mkdirSync(path.join(root, 'bad-b'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'bad-b', 'plugin.json'), '{ not json');
+  plugin(root, 'good-c', { name: 'good-c', main: 'index.js' });
+
+  const { entries, warnings } = scan([root]);
+  assert.deepEqual(entries.map((e) => e.name), ['good-a', 'good-c'], 'continue past the failure');
+  assert.equal(warnings.length, 1, 'and say why');
+  assert.match(warnings[0], /bad plugin\.json/);
+});
+
+test('a manifest whose name does not match its directory is rejected', () => {
+  const root = scratch();
+  plugin(root, 'real-dir', { name: 'other-name', main: 'index.js' });
+  const { entries, warnings } = scan([root]);
+  assert.equal(entries.length, 0, 'the directory name is the identity');
+  assert.match(warnings[0], /directory name is "real-dir"/);
+});
+
+test('a manifest with a bad name or missing main is rejected', () => {
+  const root = scratch();
+  plugin(root, 'ok', { name: 'Ok', main: 'index.js' });
+  plugin(root, 'nomains', { name: 'nomains' });
+  plugin(root, 'emptymain', { name: 'emptymain', main: '' });
+  const { entries, warnings } = scan([root]);
+  assert.equal(entries.length, 0);
+  assert.equal(warnings.length, 3);
+  assert.match(warnings.join('\n'), /must match \[a-z0-9-\]\+/);
+  assert.match(warnings.join('\n'), /requires "main"/);
+});
+
+test('a manifest pointing at a missing main file is rejected', () => {
+  const root = scratch();
+  plugin(root, 'ghost', { name: 'ghost', main: 'nope.js' }, { mainSource: null });
+  const { entries, warnings } = scan([root]);
+  assert.equal(entries.length, 0);
+  assert.match(warnings[0], /main "nope\.js" not found/);
+});
+
+test('a later directory overrides an earlier same-named plugin, with a warning', () => {
+  const root = scratch();
+  const user = path.join(root, 'user');
+  const project = path.join(root, 'project');
+  plugin(user, 'user', { name: 'user', main: 'index.js' });
+  plugin(project, 'user', { name: 'user', main: 'index.js' });
+  plugin(project, 'only-in-project', { name: 'only-in-project', main: 'index.js' });
+
+  const { entries, warnings } = scan([user, project]);
+  assert.equal(entries.length, 2);
+  assert.equal(entries.find((e) => e.name === 'user').dir, path.join(project, 'user'),
+    'the later directory wins');
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /overrides/);
+});
+
+/* --- loading: discovery is only half the gate. A plugin that requires or
+ * activates badly must cost itself, not the session. --- */
+
+/* A real Harness: setPluginDirs()/loadPlugins() write private #pluginDirs
+ * state, so a prototype-faked instance can't be used. The constructor already
+ * runs a load, so start it pointed at an empty dir and capture the command
+ * channel loadPlugins() reports through. */
+function loaderHarness() {
+  const Harness = require('../src/lib/harness.js');
+  const { Config } = require('../src/core/config.js');
+  const Events = require('../src/events.js');
+
+  const messages = [];
+  const listener = ({ content }) => messages.push(content);
+  Events.on('command:run', listener);
+
+  const h = new Harness({ config: new Config({ memory: false }), session: {}, commands: [] });
+  h.setPluginDirs([scratch()]);
+  h.unloadPlugins();
+  h.emitCommandMessage = (content) => messages.push(content);
+
+  return {
+    h,
+    messages,
+    close: () => Events.off('command:run', listener)
+  };
+}
+
+function writePlugin(dir, name, source, manifest = {}) {
+  plugin(dir, name, { name, main: 'index.js', ...manifest });
+  fs.writeFileSync(path.join(dir, name, 'index.js'), source);
+}
+
+test('a plugin that throws on require is skipped and the rest still load', () => {
+  const root = scratch();
+  writePlugin(root, 'broken', 'throw new Error("boom on require");');
+  writePlugin(root, 'fine', `module.exports = { activate(ctx) { ctx.name = ctx.name; } };`);
+
+  const { h, messages, close } = loaderHarness();
+  h.setPluginDirs([root]);
+  h.loadPlugins();
+
+  assert.deepEqual(h.loadedPlugins.map((p) => p.name), ['fine'], 'the good one still loads');
+  assert.ok(messages.some((m) => /broken" failed to load/.test(m)), 'and the bad one is reported');
+  close();
+});
+
+test('a plugin with no activate() export is skipped', () => {
+  const root = scratch();
+  writePlugin(root, 'notamodule', 'module.exports = { hello: 1 };');
+  const { h, messages, close } = loaderHarness();
+  h.setPluginDirs([root]);
+  h.loadPlugins();
+  assert.deepEqual(h.loadedPlugins, []);
+  assert.ok(messages.some((m) => /does not export activate/.test(m)));
+  close();
+});
+
+test('a plugin that throws during activate() is skipped, not fatal', () => {
+  const root = scratch();
+  writePlugin(root, 'bad', 'module.exports = { activate() { throw new Error("activate boom"); } };');
+  writePlugin(root, 'good', 'module.exports = { activate() { return { dispose() {} } } };');
+  const { h, messages, close } = loaderHarness();
+  h.setPluginDirs([root]);
+  h.loadPlugins();
+  assert.deepEqual(h.loadedPlugins.map((p) => p.name), ['good']);
+  assert.ok(messages.some((m) => /bad" failed to activate/.test(m)));
+  close();
+});
+
+test('a module that exports a bare function is accepted as activate', () => {
+  const root = scratch();
+  writePlugin(root, 'bare', 'module.exports = function (ctx) { return { dispose() {} } };');
+  const { h, close } = loaderHarness();
+  h.setPluginDirs([root]);
+  h.loadPlugins();
+  assert.deepEqual(h.loadedPlugins.map((p) => p.name), ['bare']);
+  close();
+});
+
+test('every plugin gets a fresh context bound to its own storage', () => {
+  const root = scratch();
+  writePlugin(root, 'a', 'module.exports = { activate(ctx) { ctx.storage.set("k", ctx.name); } };');
+  writePlugin(root, 'b', 'module.exports = { activate(ctx) { ctx.storage.set("k", ctx.name); } };');
+  const { h, close } = loaderHarness();
+  h.setPluginDirs([root]);
+  h.loadPlugins();
+
+  const a = h.loadedPlugins.find((p) => p.name === 'a');
+  const b = h.loadedPlugins.find((p) => p.name === 'b');
+  assert.equal(a.storage.get('k'), 'a', 'storage is per plugin');
+  assert.equal(b.storage.get('k'), 'b');
+  assert.notEqual(a.storage, b.storage);
+  close();
+});
+
+test('reload drops the require cache so a disk edit takes effect', () => {
+  const root = scratch();
+  const dir = plugin(root, 'edited', { name: 'edited', main: 'index.js' },
+    { mainSource: 'module.exports = { activate() { return { version: "v1" } } };' });
+
+  const { h, close } = loaderHarness();
+  h.setPluginDirs([root]);
+  h.loadPlugins();
+  assert.equal(h.loadedPlugins[0].handle.version, 'v1');
+
+  // Edit on disk, exactly as /reload would after the user saves a file.
+  fs.writeFileSync(path.join(dir, 'index.js'),
+    'module.exports = { activate() { return { version: "v2" } } };');
+  h.unloadPlugins();
+  h.loadPlugins();
+  assert.equal(h.loadedPlugins[0].handle.version, 'v2', 'the reloaded plugin is the new code');
+  close();
+});
+
+test('unloading removes the tools, commands and hooks a plugin registered', () => {
+  const root = scratch();
+  writePlugin(root, 'greeter', `
+    module.exports = {
+      activate(ctx) {
+        ctx.tools.register({
+          name: 'Greet', description: 'say hi',
+          parameters: { type: 'object', properties: {} },
+          handler: async () => 'hi'
+        });
+        ctx.commands.register({ name: 'hi', handler: () => {} });
+        return { dispose() {} };
+      }
+    };
+  `);
+  const { h, close } = loaderHarness();
+  h.setPluginDirs([root]);
+  h.loadPlugins();
+
+  assert.ok(h.toolbox.names().includes('Greet'), 'the tool is registered');
+  assert.ok(h.commands.some((c) => c.name === 'hi'), 'the command is registered');
+
+  h.unloadPlugins();
+  assert.ok(!h.toolbox.names().includes('Greet'), 'the tool is gone');
+  assert.ok(!h.commands.some((c) => c.name === 'hi'), 'the command is gone');
+  assert.deepEqual(h.loadedPlugins, []);
+  close();
+});
+
+test('the bundled assets/plugins tree discovers the built-in plugins', () => {
+  const bundled = path.join(__dirname, '..', 'assets', 'plugins');
+  const { entries, warnings } = scan([bundled]);
+
+  // Not an exhaustive list — the point is that every shipped plugin scans and
+  // that none of them warn.
+  assert.ok(entries.length >= 4, `expected the built-ins, got ${entries.map((e) => e.name)}`);
+  for (const name of ['bug', 'memory', 'narrate', 'todo']) {
+    assert.ok(entries.some((e) => e.name === name), `${name} is discovered`);
+  }
+  assert.equal(warnings.length, 0, `built-ins must not warn (got: ${warnings.join('; ')})`);
+  for (const e of entries) assert.ok(fs.existsSync(e.main), `${e.name} main exists`);
+});
