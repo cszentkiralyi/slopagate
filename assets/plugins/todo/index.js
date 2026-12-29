@@ -1,7 +1,12 @@
 const TRUNCATE_LIMIT = 70;
 const MIN_APPROVED_LENGTH = 5;
-const NON_MUTATION_TOOLS = new Set([
-  'Read', 'Ls', 'Grep', 'Todo', 'Memory', 'ActivateSkill'
+/* Tools that change the project. mutationCount counts these, and only these:
+ * the nag is about untracked *work*, so a read must never trip it. Inverting
+ * the test means an unknown or new tool counts as a write — the nag might fire
+ * spuriously, which is the cheap error. Enumerating readers instead would fail
+ * the other way and let a real mutation slip through uncounted. */
+const MUTATION_TOOLS = new Set([
+  'Edit', 'Bash'
 ]);
 const DESCRIPTION = '# Todo System — Persistent Task Tracker\n\nUse proactively to track tasks across conversations. Save: action items, multi-step plans, and tasks needing follow-up. Don\'t save: transient details or info already resolved.\n\nBest practices: call with mode "edit" to set the full list, and "view" to check status. Keep items concise and actionable.';
 
@@ -153,7 +158,7 @@ function activate(ctx) {
   });
 
   ctx.hooks.on('after_tool_call', ({ toolCall, success }) => {
-    if (success && !NON_MUTATION_TOOLS.has(toolCall.function.name)) {
+    if (success && MUTATION_TOOLS.has(toolCall.function.name)) {
       mutationCount++;
       if (lastNudgeSnapshot !== null) logNudgeResponse();
     }
