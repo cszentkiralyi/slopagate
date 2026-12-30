@@ -78,6 +78,29 @@ async function askWhilePaused(harness, id, ask) {
 }
 const { groupToolCalls, transcriptLines, MODES } = require('../lib/grouping.js');
 
+/* Every SLOP_* var is a transient, per-invocation override: it beats
+ * config.defaults.json AND the user's ~/.slopagate/config.json, and it is
+ * never written back to disk. Applied after the user config is merged because
+ * Config holds a reference to the config object, so a merge would otherwise
+ * clobber anything env set beforehand. */
+function applyEnvOverrides(configData) {
+  const env = process.env;
+  const projectDir = env.SLOP_PROJECT_DIR;
+  if (projectDir) {
+    // Override the project root, then re-derive the slopagate dir from it so
+    // the shape matches the default: <root>/SLOP.md and <root>/.slopagate/{skills,memory,plugins}.
+    // Setting slop_dir to the root itself would look for skills in <root>/skills.
+    configData.pwd = projectDir;
+    configData.root_dir = projectDir;
+    configData.slop_dir = path.join(projectDir, '.slopagate');
+  }
+  if (env.SLOP_PORT) configData.port = parseInt(env.SLOP_PORT, 10);
+  if (env.SLOP_HOST) configData.host = env.SLOP_HOST;
+  if (env.SLOP_ENDPOINT) configData.endpoint = env.SLOP_ENDPOINT;
+  if (env.SLOP_CONTEXT_WINDOW) configData.context_window = parseInt(env.SLOP_CONTEXT_WINDOW, 10);
+  return configData;
+}
+
 class Program {
   /**
    * Sentinel resumeId meaning "the user quit the resume picker with ^C".
@@ -519,14 +542,11 @@ class Program {
     }
     // Nested merge so a user setting one toolOutput.tools entry doesn't wipe
     // the other tools' defaults. The merged object is configData itself.
+    // Env goes in after the merge — see applyEnvOverrides — because merge()
+    // writes user values straight into this same object.
     this.config = new Config(configData);
     this.config.merge(userConfig);
-    // Env
-    if (process.env.SLOP_PROJECT_DIR) configData.slop_dir = process.env.SLOP_PROJECT_DIR;
-    if (process.env.SLOP_PORT) configData.port = parseInt(process.env.SLOP_PORT, 10);
-    if (process.env.SLOP_HOST) configData.host = process.env.SLOP_HOST;
-    if (process.env.SLOP_ENDPOINT) configData.endpoint = process.env.SLOP_ENDPOINT;
-    if (process.env.SLOP_CONTEXT_WINDOW) configData.context_window = parseInt(process.env.SLOP_CONTEXT_WINDOW, 10);
+    applyEnvOverrides(configData);
 
     configData.connection = `${configData.host}:${configData.port}${configData.endpoint}`;
     // Defaults (from agent-todo-design.md)

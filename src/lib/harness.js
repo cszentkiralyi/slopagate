@@ -63,12 +63,12 @@ class Harness {
   // Scan order, later wins: user, project, bundled. Built-in plugin dirs
   // are injected via setPluginDirs(); in dev the project dir is a symlink
   // to assets/plugins, in the SEA binary bundled dirs are extracted and
-  // injected as real paths. Both entries key off the project's slop_dir
-  // (injected by the entry point), never a bare process.cwd(), so a custom
-  // project dir moves plugins along with skills.
+  // injected as real paths. There is no cwd fallback on purpose: the project
+  // dir has to come from the entry point so a custom slop_dir moves plugins
+  // along with skills, and defaulting to cwd here just hid the case where
+  // nothing was injected.
   #pluginDirs = [
-    path.join(process.env.HOME || '', '.slopagate', 'plugins'),
-    path.join(process.env.SLOP_PROJECT_DIR || process.cwd(), '.slopagate', 'plugins')
+    path.join(process.env.HOME || '', '.slopagate', 'plugins')
   ];
 
   // The caller's "ask the user to pick one of these" function, injected by the
