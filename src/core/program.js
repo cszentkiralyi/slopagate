@@ -561,22 +561,37 @@ class Program {
     if (skillsFiles.length > 0) {
       let skillEntries = skillsFiles.map(skillPath => ({
         text: fsSync.readFileSync(skillPath, 'utf-8'),
-        dirName: path.basename(path.dirname(skillPath))
+        dirName: path.basename(path.dirname(skillPath)),
+        dir: path.dirname(skillPath)
       }));
       this.skills.addSkills(skillEntries);
     }
-    // Binary fallback: bundled skills as assets
+    // Binary fallback: bundled skills as assets. Extract the whole skills/
+    // tree to a private temp dir (mirroring the bundled-plugin extraction
+    // below) so every skill gets a real directory it can point `{dir}` at —
+    // skills may ship scripts alongside SKILL.md.
     if (sea.isSea()) {
       try {
         let assetKeys = sea.getAssetKeys();
         let skillKeys = assetKeys.filter(k => k.startsWith('skills/'));
         Logger.log(`Program SEA: loading skills ${JSON.stringify(skillKeys)}`);
         if (skillKeys.length > 0) {
-          let skillEntries = skillKeys.map(k => ({
-            text: sea.getAsset(k, 'utf-8'),
-            dirName: k.split('/')[1]
-          }));
+          const bundledDir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'slop-bundled-skills-'));
+          let skillEntries = skillKeys.map(k => {
+            const dest = path.join(bundledDir, k);
+            fsSync.mkdirSync(path.dirname(dest), { recursive: true });
+            fsSync.writeFileSync(dest, sea.getAsset(k));
+            return {
+              text: sea.getAsset(k, 'utf-8'),
+              dirName: k.split('/')[1],
+              dir: k.endsWith('SKILL.md') ? path.dirname(dest) : null
+            };
+          });
           this.skills.addSkills(skillEntries);
+          process.on('exit', () => {
+            try { fsSync.rmSync(bundledDir, { recursive: true, force: true }); }
+            catch { /* a temp dir we can't remove is not worth failing over */ }
+          });
         }
       } catch (err) { /* no bundled skills */ }
     }
