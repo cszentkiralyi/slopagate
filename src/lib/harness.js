@@ -181,8 +181,12 @@ class Harness {
       return null;
     }
     
-    const now = Date.now();
-    const textA = normalized.join(' ');
+    /* normalize() returns an array by convention, but the base default and a
+     * couple of built-ins return a plain string, so accept either shape here
+     * rather than making every tool remember to wrap. Everything downstream
+     * (the stored history entry, the log line below) sees the array form. */
+    const textA = Array.isArray(normalized) ? normalized.join(' ') : String(normalized);
+    const normalizedFields = Array.isArray(normalized) ? normalized : [String(normalized)];
     
     const category = textA.length <= 200 ? 'trigram' : 'minhash';
     Logger.log(`[dedup] Checking ${toolName} call ${callId}, total previous calls: ${this.#dedupCalls.length}, text length: ${textA.length} (${category})`);
@@ -241,7 +245,7 @@ class Harness {
     }
     
     // Store this call with its cached representation
-    this.#dedupCalls.push({ toolName, normalized, cache: cacheA, timestamp: now });
+    this.#dedupCalls.push({ toolName, normalized: normalizedFields, cache: cacheA, timestamp: now });
     
     return bestMatch;
   }

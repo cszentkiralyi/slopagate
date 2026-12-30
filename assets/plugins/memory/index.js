@@ -111,6 +111,11 @@ function activate(ctx) {
     nounPlural: 'memories',
     /* Replay-side twin of the handler's summary: the action alone. */
     replaySummary: (args) => args.action || 'unknown',
+    /* Opt out of dedup. The base default canonicalizes via JSON.stringify of
+     * the whole args, so two consecutive `list` calls (or two identical
+     * `read`s) would look ~0.8 similar and trip the loop detector even though
+     * re-reading after a write is the normal pattern here. */
+    normalize: () => null,
     /* Progress goes to this call's ToolContext channel, not to PluginContext. */
     handler: async (args, toolCtx) => run(args.action || 'unknown', args, toolCtx.message)
   });

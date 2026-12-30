@@ -88,13 +88,17 @@ function activate(ctx) {
     nounSingular: 'todo',
     nounPlural: 'todos',
 
-    /* Gate the new list, not the (empty) existing one. Returns the array of
-     * { scope, parents } entries both callers read; null means no approval. */
+    /* Gate the new list, not the (empty) existing one. Returns the array shape
+     * both callers read; null means no approval. No `parents`: a todo list
+     * has no broader scope to offer as a standing approval (Edit gives parent
+     * directories, Bash gives word prefixes), and the pre-plugin version
+     * referenced a `listFiles` method that never existed, so this field was
+     * always undefined. */
     permissions(args) {
       if (args.mode !== 'edit' || !args.content) return null;
       if (todos.length > 0) return null;
       if (parse(args.content).length <= MIN_APPROVED_LENGTH) return null;
-      return [{ scope: 'Todo list update:\n' + args.content, parents: this.listFiles }];
+      return [{ scope: 'Todo list update:\n' + args.content }];
     },
 
     handler(args) {
