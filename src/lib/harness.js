@@ -975,9 +975,13 @@ class Harness {
       // plus /reload; the reload unregisters whatever it registered, so
       // flipping the flag is enough. Plugins keep their persisted state: this
       // hides a plugin, it doesn't forget one.
-      // Truthiness rather than `=== true` so "false" (a string, the JSON
-      // typo) doesn't disable the plugin.
-      if (isFlagOn(this.config.get(`plugins.${entry.name}.disabled`))) continue;
+      // Skip only when the flag is explicitly truthy. The previous
+      // `isFlagOn(...)` check had the polarity inverted: any present value —
+      // including `false`/`"false"` from the defaults — skipped the plugin,
+      // silently dropping every default-on plugin. Absent config (undefined)
+      // must run, matching the comment above.
+      const disabled = this.config.get(`plugins.${entry.name}.disabled`);
+      if (disabled === true || disabled === 'true' || disabled === 1) continue;
       // Restore persisted state before instantiation so plugins see it.
       const storage = this.#pluginStates.get(entry.name) || new PluginState(entry.name);
       const ctx = new PluginContext({
@@ -1315,13 +1319,29 @@ class Harness {
       return { skipPermsCheck: false, approved: false };
     }
     
-    // Skip calls without permission requirements
-    if (!perms || !perms.scope) {
+    // permissions() returns an ARRAY of entries (see Bash.permissionsFor and
+    // the Array.isArray contract program.js hookToolCall enforces), each
+    // either { message } — a denial, the call never runs — or { scope,
+    // parents } — a promptable scope. Reading `.scope` off the top level here
+    // always missed for real tools: a non-empty array is truthy, `perms.scope`
+    // is undefined, so every call took the skipPermsCheck branch. That
+    // defeated the point of the split below, which is to serialize prompts —
+    // calls needing approval ran in parallel with the rest of the batch.
+    if (!Array.isArray(perms) || perms.length === 0) {
       return { skipPermsCheck: true, approved: false };
     }
-    
+
+    // Denials are terminal — no scope to approve — and the hook surfaces the
+    // message when the call is run, so treat them as "not our problem".
+    const scopes = perms.filter(p => p?.scope).map(p => p.scope);
+    for (const p of perms.filter(p => p?.scope)) {
+      scopes.push(...(p.parents || []));
+    }
+    if (scopes.length === 0) {
+      return { skipPermsCheck: true, approved: false };
+    }
+
     // Check if already auto-approved
-    let scopes = [perms.scope, ...(perms.parents || [])];
     let approved;
     try {
       approved = scopes.some(s => this.permissions?.check(tool.name, s).allowed === true);

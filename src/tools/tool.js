@@ -75,6 +75,11 @@ class Tool {
     }
   }
 
+  /* Permission requirements for this call: an ARRAY of entries, each either
+   * { message } — a denial, the call never runs — or { scope, parents } — a
+   * promptable scope. Return null/[] for tools that need no approval. Both
+   * callers read the array shape (harness.#classifyToolCall and program.js
+   * hookToolCall), so a single object here silently disables approval. */
   permissions(args, context = {}) {
     const ctx = context instanceof ToolContext ? context : new ToolContext({ args });
     return this.permissionsFor(args, ctx);

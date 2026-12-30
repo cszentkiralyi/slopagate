@@ -72,9 +72,9 @@ Plugins cannot load the `Tool` class directly to extend it for new tools; additi
 - `description`: string, becomes `tool.description`
 - `parameters`: schema object, becomes `tool.parameters`
 - `handler`: async function `(ctx) => any` tool implementation, becomes `tool.handler`
-- `permissionsFor`: function `(args, ctx) => scope_array|null`, exposed as `tool.permissionsFor()`
-- `normalizeFor`: function `(args, ctx) => string`, exposed as `tool.normalizeFor()`
-- `replaySummaryFor`: function `(args, ctx) => string`, the one-line label a stored call replays as
+- `permissions`: function `(args, ctx) => scope_array|null`, exposed as `tool.permissions()`
+- `normalize`: function `(args, ctx) => string`, exposed as `tool.normalize()`
+- `replaySummary`: function `(args, ctx) => string`, the one-line label a stored call replays as
 - Other tool instance properties:
     - `readonly`: boolean, the tool is skipped by permission prompting
     - `nounPlural`: string, describes what n>1 operations are (e.g. "commands" for the Bash tool)

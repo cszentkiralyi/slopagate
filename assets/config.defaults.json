@@ -21,8 +21,7 @@
     "todo": {
       "disabled": false,
       "create_threshold": 3,
-      "edit_threshold": 4,
-      "confirm_threshold": 5
+      "edit_threshold": 4
     }
   },
   "max_output_bytes": 1048576,

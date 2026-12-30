@@ -110,7 +110,7 @@ function activate(ctx) {
     nounSingular: 'memory',
     nounPlural: 'memories',
     /* Replay-side twin of the handler's summary: the action alone. */
-    replaySummaryFor: (args) => args.action || 'unknown',
+    replaySummary: (args) => args.action || 'unknown',
     /* Progress goes to this call's ToolContext channel, not to PluginContext. */
     handler: async (args, toolCtx) => run(args.action || 'unknown', args, toolCtx.message)
   });
