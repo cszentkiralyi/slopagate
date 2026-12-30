@@ -57,6 +57,14 @@ class PluginContext {
   /* The plugin's name, for log/error attribution. */
   get name() { return this.#plugin.name; }
 
+  /* The plugin's directory on disk — the root its `main` resolves against, and
+   * the base for relative paths in files it ships (scripts, data). This is a
+   * real path in every build, including the SEA binary: bundled plugin assets
+   * are extracted to a temp dir before loading, so anything under here is
+   * readable and runnable. Do not assume it is writable — it may be a temp
+   * tree or a read-only install; use ctx.storage for state. */
+  get dir() { return this.#plugin.dir; }
+
   /* Diagnostic log, attributed to this plugin. The single Logger instance is
    * core code and not importable from a plugin — in a SEA build there is no
    * module graph to reach it through — so this is the plugin's channel into

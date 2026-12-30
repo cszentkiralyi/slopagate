@@ -972,7 +972,7 @@ class Harness {
       // Restore persisted state before instantiation so plugins see it.
       const storage = this.#pluginStates.get(entry.name) || new PluginState(entry.name);
       const ctx = new PluginContext({
-        plugin: { name: entry.name },
+        plugin: { name: entry.name, dir: entry.dir },
         harness: this,
         toolbox: this.toolbox,
         commands: this.commands,
