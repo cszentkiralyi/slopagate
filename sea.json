@@ -25,6 +25,7 @@
     "skills/introspection/authoring-skills.md": "assets/skills/introspection/authoring-skills.md",
     "skills/introspection/configuration.md": "assets/skills/introspection/configuration.md",
     "skills/introspection/scripts/analyze-session-searches.js": "assets/skills/introspection/scripts/analyze-session-searches.js",
+    "skills/introspection/scripts/read-session.js": "assets/skills/introspection/scripts/read-session.js",
     "skills/introspection/session-history.md": "assets/skills/introspection/session-history.md",
     "skills/plan/SKILL.md": "assets/skills/plan/SKILL.md"
   }

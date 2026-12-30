@@ -18,6 +18,11 @@ source in `src/`, assets in `assets/`).
   hot paths, per-session counts) and flag meta-sessions that inspect the history
   dir itself. Options: `--history-dir`, `--session <id>`, `--json`, `-n <N>`.
   Streams JSONL, so it's safe on large histories — use it instead of reading logs by hand.
+- `scripts/read-session.js` — query session logs instead of hand-rolling JSONL parsers.
+  `node <skill_dir>/scripts/read-session.js --index` lists sessions; then
+  `read-session.js <id>` with filters: `--role`, `--tool <name>`, `--text`, `--pattern`,
+  `--since/--until`, `--hidden`, `--all`, output `--summary|--full|--json`, `-n <N>` for
+  the last N matches. Prefer this over ad-hoc `node -e` parsing.
 - `authoring-skills.md` — how to create and edit skills (format, loader rules, where they load from, how to verify).
 - `authoring-plugins.md` — how to create plugins (PluginContext contract, tools/commands/hooks, storage, nudges vs. standing messages, the hidden/clientOnly/ephemeral flag axes).
 
