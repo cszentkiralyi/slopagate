@@ -19,7 +19,7 @@ const HOOK_EVENTS = [
 class PluginContext {
   #plugin;
   #harness;
-  #registrations = { tools: [], commands: [], hooks: [] };
+  #registrations = { tools: [], commands: [], hooks: [], skills: [] };
   #toolbox;
   #commands;
   #config;
@@ -36,6 +36,7 @@ class PluginContext {
     this.hooks = this.#makeScopedHooks();
     this.tools = this.#makeScopedTools();
     this.commands = this.#makeScopedCommands();
+    this.skills = this.#makeScopedSkills();
     this.ui = {
       /* Unprefixed on purpose: the output is drawn under the `/name` header
        * the harness opens for the invocation, so tagging every line with the
@@ -192,6 +193,60 @@ class PluginContext {
     };
   }
 
+  /* Provide skills to the model, the same way `<slop_dir>/skills/*/SKILL.md`
+   * does for a user: register them before the skills metadata is injected, and
+   * the agent sees them in the skill list and can ActivateSkill.
+   *
+   *   ctx.skills.register({
+   *     name: 'my-skill',              // matches NAME_RE, unique
+   *     description: 'when to use it', // shown in the injected metadata
+   *     text: '---\nname: ...\n---\nbody' // SKILL.md contents, or omit for a
+   *                                    // generated definition
+   *   })
+   *
+   * Pass `text` when the skill is a file you maintain (conventionally
+   * `<dir>/skills/<name>/SKILL.md`, which is also the default `dir`); omit it
+   * and give `body` when the plugin generates the definition. `dir` defaults to
+   * `<dir>/skills/<name>` and is what the dir placeholder expands to, so the
+   * skill can reference scripts it ships. Skills are removed on dispose and
+   * replayed across /reload. */
+  #makeScopedSkills() {
+    return {
+      register: ({ name, description, text = null, body = null, dir = null } = {}) => {
+        const plugin = this.#plugin.name;
+        if (!name || typeof name !== 'string') {
+          throw new Error(`plugin ${plugin}: skill requires a name`);
+        }
+        if (!description && !text) {
+          throw new Error(`plugin ${plugin}: skill ${name} requires a description or text`);
+        }
+        // A generated definition has no front matter of its own, so build one
+        // that satisfies the same parser a file-backed skill goes through.
+        let content = text;
+        if (!content) {
+          if (!body) {
+            throw new Error(`plugin ${plugin}: skill ${name} requires text or body`);
+          }
+          content = `---\nname: ${name}\ndescription: ${description}\n---\n${body}`;
+        }
+        const skillDir = dir || (this.#plugin.dir ? require('node:path').join(this.#plugin.dir, 'skills', name) : null);
+        if (!this.#harness.skills.addRuntimeSkill({
+          name,
+          description,
+          text: content,
+          dirName: name,
+          dir: skillDir
+        })) {
+          throw new Error(
+            `plugin ${plugin}: skill ${name} rejected — name must be lowercase ` +
+            'alphanumeric with hyphens, and must match the name in the front matter'
+          );
+        }
+        this.#registrations.skills.push({ name });
+      }
+    };
+  }
+
   #makeScopedCommands() {
     return {
       register: (cmd) => {
@@ -216,7 +271,12 @@ class PluginContext {
         Hooks.off(r.name, r.listener);
       } catch { /* already gone */ }
     }
-    this.#registrations = { tools: [], commands: [], hooks: [] };
+    // Only drop skills this plugin actually added: another plugin may have
+    // registered the same name, and a reload replays the survivors.
+    for (const r of this.#registrations.skills) {
+      this.#harness.skills.removeSkill(r.name);
+    }
+    this.#registrations = { tools: [], commands: [], hooks: [], skills: [] };
   }
 }
 

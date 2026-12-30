@@ -3,7 +3,11 @@ class Skills {
   static NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
   
   #skills = new Map();
-  
+  // Which entries came from disk/assets (rebuildable) versus a runtime
+  // registration like a plugin's. A reload drops the former and replays the
+  // latter, so a plugin skill survives /reload.
+  #runtime = new Set();
+
   get names() { return Array.from(this.#skills.keys()); }
 
   constructor(props) {
@@ -19,6 +23,8 @@ class Skills {
     return this.#skills.has(skill);
   }
   
+  /* Register skills read from disk or bundled assets. These are rebuildable:
+   * a reload simply reads them again. Later entries win on name conflicts. */
   addSkills(skillTexts) {
     if (!skillTexts) return;
     for (let { text, dirName, dir } of skillTexts) {
@@ -29,8 +35,43 @@ class Skills {
         // as text — see the extraction note in program.js.
         skill.dir = dir || null;
         this.#skills.set(skill.name, skill);
+        this.#runtime.add(skill.name);
       }
     }
+  }
+
+  /* Register a skill from runtime text rather than a file — used by plugin
+   * skills. `dir` points at the files it ships (defaults to the skill's own
+   * directory) so `{dir}/script.sh` resolves. Returns false on an invalid
+   * definition, so a bad plugin skill warns instead of silently vanishing. */
+  addRuntimeSkill({ name, description, text, dir, dirName }) {
+    if (!name || !description || !text) return false;
+    let skill = Skills.parse(text, dirName || name);
+    if (!skill) return false;
+    skill.dir = dir || null;
+    this.#skills.set(skill.name, skill);
+    this.#runtime.add(skill.name);
+    return true;
+  }
+
+  /* Remove one skill (a plugin being unloaded, for example). No-op when the
+   * name is unknown. */
+  removeSkill(name) {
+    this.#skills.delete(name);
+    this.#runtime.delete(name);
+  }
+
+  /* Drop everything read from disk/assets, keeping runtime registrations. Used
+   * before a reload rebuilds from disk. */
+  clearRebuildable() {
+    for (const name of Array.from(this.#skills.keys())) {
+      if (!this.#runtime.has(name)) this.#skills.delete(name);
+    }
+  }
+
+  /* Runtime registrations only, for replay after a reload. */
+  runtimeSkills() {
+    return Array.from(this.#skills.values()).filter(s => this.#runtime.has(s.name));
   }
   
   static parse(skillText, dirName) {
