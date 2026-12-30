@@ -51,6 +51,19 @@ function classifyPattern(raw) {
   return 'single word';
 }
 
+// Detect accesses to slopagate's own session logs (meta-introspection).
+const HISTORY_RE = /\.slopagate\/history|history\.jsonl/;
+function historyAccess(args) {
+  for (const k of ['path', 'file_path', 'command', 'glob', 'dir']) {
+    if (args[k] && HISTORY_RE.test(String(args[k]))) {
+      // Which log target, if identifiable:
+      const m = String(args[k]).match(/\.slopagate\/history(\/[\w.-]+)?|history\.jsonl/);
+      return m ? (m[0] === 'history.jsonl' ? 'history.jsonl' : (m[1] ? 'history/' + m[1].replace(/^\//, '') : '.slopagate/history')) : '.slopagate/history';
+    }
+  }
+  return null;
+}
+
 // Extract likely shell search commands from a bash "command" arg.
 function bashSearchKind(cmd) {
   const c = String(cmd || '');
@@ -77,12 +90,13 @@ async function main() {
   const totals = {
     searchCalls: 0, sessionsWithSearches: 0,
     byTool: {}, byPath: {}, byPatternClass: {}, byBashKind: {}, pathSegments: {},
+    historyAccesses: {},
   };
   const patternCounts = new Map();
 
   for (const id of ids) {
     const lines = await readLines(path.join(opts.historyDir, id + '.jsonl'));
-    const s = { id, entries: 0, searchCalls: 0 };
+    const s = { id, entries: 0, searchCalls: 0, historyAccesses: 0, historyTargets: new Set() };
     for (const line of lines) {
       let o; try { o = JSON.parse(line); } catch { continue; }
       s.entries++;
@@ -94,6 +108,15 @@ async function main() {
         if (args == null || typeof args !== 'object') args = {};
         const isSearch = SEARCH_TOOLS.has(name);
         const bashKind = name === 'Bash' ? bashSearchKind(args.command) : null;
+        // Track history access on any tool (Read/Search/Bash...), not just searches.
+        const hist = historyAccess(args);
+        if (hist) {
+          if (hist !== id) { // ignore the session's own transcript
+            s.historyAccesses++;
+            s.historyTargets.add(hist);
+            totals.historyAccesses[hist] = (totals.historyAccesses[hist] || 0) + 1;
+          }
+        }
         if (!isSearch && !bashKind) continue;
         s.searchCalls++; totals.searchCalls++;
         if (isSearch) {
@@ -115,6 +138,7 @@ async function main() {
       }
     }
     if (s.searchCalls > 0) totals.sessionsWithSearches++;
+    s.historyTargets = [...s.historyTargets];
     perSession.push(s);
   }
 
@@ -134,6 +158,9 @@ async function main() {
       patternClasses: sortDesc(totals.byPatternClass),
       topPaths: sortDesc(totals.pathSegments).slice(0, opts.top),
       topPatterns,
+      historyAccesses: sortDesc(totals.historyAccesses),
+      metaSessions: perSession.filter(s => s.historyAccesses > 0)
+        .map(s => ({ id: s.id, accesses: s.historyAccesses, targets: s.historyTargets })),
     },
   };
 
@@ -149,6 +176,8 @@ async function main() {
   section('Shell-based searches (Bash):', result.totals.bashSearchKinds);
   section('Pattern shape classes:', result.totals.patternClasses);
   section('Most-searched paths (last 2 segments):', result.totals.topPaths);
+  section('Sessions that inspect session history itself (meta-introspection):', result.totals.historyAccesses);
+  for (const m of result.totals.metaSessions) console.log(`  ${m.id}  ${m.accesses} accesses -> ${m.targets.join(', ')}`);
   console.log('\nMost frequent patterns:');
   for (const p of topPatterns) console.log(`  ${String(p.n).padStart(5)}  [${p.cls}] ${p.pattern}`);
   console.log('\nPer session:');
