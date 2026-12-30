@@ -461,6 +461,49 @@ test('checkDedup accepts a string normalize and stores an array form', () => {
   close();
 });
 
+/* --- injection at construction: the entry point passes plugin dirs in the
+ * constructor because the Harness loads plugins in its own constructor. Going
+ * through props is what program.js does, and it silently did nothing while
+ * #pluginDirs was private — Object.assign created an unrelated public field. --- */
+test('pluginDirs passed to the constructor is what loadPlugins scans', () => {
+  const Harness = require('../src/lib/harness.js');
+  const { Config } = require('../src/core/config.js');
+  const Events = require('../src/events.js');
+
+  const root = scratch();
+  writePlugin(root, 'early', `
+    module.exports = {
+      name: 'early',
+      activate(ctx) {
+        ctx.tools.register({
+          name: 'Early', description: 'found at construction',
+          parameters: { type: 'object', properties: {} },
+          handler: () => 'ok'
+        });
+        return { dispose() {} };
+      }
+    };
+  `);
+
+  const messages = [];
+  const listener = ({ content }) => messages.push(content);
+  Events.on('command:run', listener);
+
+  const h = new Harness({
+    config: new Config({ plugins: { memory: { disabled: true } } }),
+    session: {},
+    commands: [],
+    pluginDirs: [root]
+  });
+  h.emitCommandMessage = (content) => messages.push(content);
+
+  assert.ok(h.toolbox.get('Early'),
+    'a plugin in the injected dir must load during the constructor, with no setPluginDirs call');
+  assert.deepEqual(h.pluginDirs, [root],
+    'the injected dirs replace the defaults rather than being appended to them');
+  Events.off('command:run', listener);
+});
+
 /* --- asking: the harness has exactly one way to prompt, injected by the
  * entry point. Everything a plugin does interactively is a wrapper over it. --- */
 

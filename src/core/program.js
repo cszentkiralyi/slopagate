@@ -751,6 +751,13 @@ class Program {
       userScopes[toolName] = this.permissions.getUserScopes(toolName);
     }
     
+    // Plugin scan dirs must be in place before the Harness is constructed: its
+    // constructor runs loadPlugins(), so setting the dirs afterwards leaves
+    // discovery on the built-in default of $cwd/.slopagate/plugins and the
+    // project/bundled dirs go unused. In dev the project dir may hold a
+    // plugins/ directory (symlinked to assets/plugins, like skills); in the SEA
+    // binary bundled plugin assets are extracted to a temp dir and injected.
+    const pendingPluginDirs = this.pluginDirs;
     this.harness = new Harness({
       session: {
         config: this.config,
@@ -760,13 +767,9 @@ class Program {
       },
       config: this.config,
       skills: this.skills,
-      userScopes
+      userScopes,
+      ...(pendingPluginDirs?.length && { pluginDirs: pendingPluginDirs })
     });
-    // Plugin scan dirs: in dev the project dir may contain a plugins/
-    // directory (users symlink it to assets/plugins, like skills); in the
-    // SEA binary bundled plugin assets are extracted to the data dir and
-    // injected via pluginDirs.
-    if (this.pluginDirs?.length) this.harness.setPluginDirs(this.pluginDirs);
     // The harness's only way to ask the user anything: it gets a "pick one of
     // these" function and builds confirm() on top of it, so it never touches
     // the picker or the terminal itself. Available only with a TTY — a piped

@@ -276,6 +276,17 @@ class Harness {
     
     Object.assign(this, props);
 
+    // Plugin dirs have to be applied here, before loadPlugins() below. They
+    // can't just ride along in props: #pluginDirs is private, so Object.assign
+    // would leave the scan dirs alone, so take them out of props first and keep
+    // the name off the instance — a stray public #pluginDirs twin would only
+    // invite the two to disagree.
+    const { pluginDirs: injectedPluginDirs, ...publicProps } = props || {};
+    Object.assign(this, publicProps);
+    if (Array.isArray(injectedPluginDirs) && injectedPluginDirs.length) {
+      this.#pluginDirs = injectedPluginDirs;
+    }
+
     this.sessionManager = new SessionManager();
     // No own hooks instance — uses global Hooks singleton
     
