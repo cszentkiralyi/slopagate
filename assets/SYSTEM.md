@@ -56,6 +56,12 @@ This is the current directory:
 
 !pwd
 
+{Guard(inject.SLOP_USER)}
+# User description
+
+{Inject(SLOP_USER)}
+{/Guard}
+
 {Guard(inject.SLOP)}
 # Project description
 

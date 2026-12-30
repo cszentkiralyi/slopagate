@@ -693,15 +693,15 @@ class Program {
 
     // SLOP.md as injectable sub-prompt
     let slopMdPaths = [
-      { path: path.join(this.config.get('root_dir'), 'SLOP.md'), label: 'project root' },
-      { path: path.join(process.env.HOME, '.slopagate', 'SLOP.md'), label: '~/.slopagate' }
+      { path: path.join(this.config.get('root_dir'), 'SLOP.md'), label: 'project root', name: 'SLOP' },
+      { path: path.join(process.env.HOME, '.slopagate', 'SLOP.md'), label: '~/.slopagate', name: 'SLOP_USER' }
     ];
     let loadedSlopFiles = [];
-    for (let { path: slopPath, label } of slopMdPaths) {
+    for (let { path: slopPath, label, name } of slopMdPaths) {
       try {
         let slopContent = fsSync.readFileSync(slopPath, { encoding: 'utf-8' });
         if (promptDoc) {
-          promptDoc.setSubPrompt('SLOP', new PromptDoc(slopContent));
+          promptDoc.setSubPrompt(name, new PromptDoc(slopContent));
         }
         let displayPath = label === 'project root'
           ? path.relative(this.config.get('root_dir'), slopPath)
