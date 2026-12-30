@@ -72,6 +72,11 @@ class Tool {
     const cb = this.#context?.message;
     if (cb) {
       cb({ state, summary, body, nounPlural: this.nounPlural, nounSingular: this.nounSingular });
+    } else {
+      /* No context means no event sinks, so the status update is dropped on the
+       * floor. That only happens if a tool calls this outside run(), which is
+       * what sets #context; say so in the log rather than swallowing it. */
+      this.log(`message dropped, no context: ${summary ?? state ?? 'unknown'}`);
     }
   }
 

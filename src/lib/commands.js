@@ -1,7 +1,6 @@
 const fs = require('node:fs');
 const ANSI = require('./ansi.js');
 const Events = require('../events.js');
-const Hooks = require('./hooks.js');
 const { Logger, formatRelativeDate, formatDate, isRecent } = require('../util.js');
 
 /* CommandContext is built by Harness#command() and passed to every handler:

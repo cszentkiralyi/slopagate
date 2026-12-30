@@ -1,5 +1,4 @@
 const Tool = require('./tool.js');
-const path = require('node:path');
 
 /* Plugin tools are plain objects registered via PluginContext.tools.register()
  * so plugins never touch the Tool class (which doesn't exist inside a SEA for
@@ -52,13 +51,6 @@ class PluginTool extends Tool {
     return this.#replaySummary ? this.#replaySummary(args, context) : super.replaySummaryFor(args, context);
   }
 
-  /* Project-relative display path. Tools receive the same helper on their
-   * ToolContext; this copy exists because Tool.message() formats a status
-   * before any context is in hand, and it never touches the filesystem. */
-  simplifyPath(p) {
-    const rel = path.relative('.', p);
-    return (rel && rel.length) ? (!p || rel.length < p.length) ? rel : p : '.';
-  }
 }
 
 module.exports = PluginTool;
