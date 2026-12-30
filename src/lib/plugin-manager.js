@@ -54,8 +54,18 @@ class PluginManager {
     let entries;
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return results; // no plugins dir here — fine
+    } catch (err) {
+      /* A missing plugins dir is normal, but a DANGLING SYMLINK is not: the
+       * project dir is a symlink to assets/plugins in dev, and if the link's
+       * target moves (different checkout, absolute path from another machine)
+       * readdir throws ENOENT and silently reporting zero plugins made a
+       * broken link indistinguishable from "no plugins installed". Distinguish
+       * the two so the failure is visible. */
+      if (err.code === 'ENOENT' && !this.#isDanglingLink(dir)) {
+        return results;
+      }
+      this.#warn(`could not read plugins directory ${dir}: ${err.code || err.message}`);
+      return results;
     }
     for (const ent of entries) {
       if (!ent.isDirectory()) continue;
@@ -71,6 +81,17 @@ class PluginManager {
       if (entry) results.push(entry);
     }
     return results;
+  }
+
+  /* A symlink whose target does not exist. lstat, not stat: stat follows the
+   * link and would itself throw ENOENT for exactly this case. */
+  #isDanglingLink(dir) {
+    try {
+      const st = fs.lstatSync(dir);
+      return st.isSymbolicLink() && !fs.existsSync(dir);
+    } catch {
+      return false;
+    }
   }
 
   #validate(dirname, dir, raw) {

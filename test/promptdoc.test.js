@@ -7,7 +7,7 @@ const { Config } = require('../src/core/config.js');
 
 test('PromptDoc renders SLOP.md via {Inject(SLOP)} inside {Guard(inject.SLOP)}', () => {
   // Load the real SYSTEM.md and SLOP.md
-  const systemPrompt = fs.readFileSync(path.join(__dirname, '..', '.slop', 'SYSTEM.md'), 'utf-8');
+  const systemPrompt = fs.readFileSync(path.join(__dirname, '..', '.slopagate', 'SYSTEM.md'), 'utf-8');
   const slopContent = fs.readFileSync(path.join(__dirname, '..', 'SLOP.md'), 'utf-8');
 
   // Config must have SLOP set for the {Guard(inject.SLOP)} truthy check
@@ -25,8 +25,8 @@ test('PromptDoc renders SLOP.md via {Inject(SLOP)} inside {Guard(inject.SLOP)}',
     'rendered output should include SLOP.md content');
   assert.ok(rendered.includes('Terminal-based AI coding assistant'),
     'rendered output should include project type from SLOP.md');
-  assert.ok(rendered.includes('VIBE:'),
-    'rendered output should include rules from SLOP.md');
+  assert.ok(rendered.includes('## Dev tools'),
+    'rendered output should include the later SLOP.md sections');
 
   // The Guard markers should be stripped
   assert.ok(!rendered.includes('{Guard(SLOP)}'),

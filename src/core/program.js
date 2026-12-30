@@ -505,7 +505,9 @@ class Program {
       ...defaults,
       // Derived at runtime, not user-settable.
       root_dir: process.env.PWD,
-      slop_dir: `${process.env.PWD}/.slop`,
+      // Phase 1 of the .slopagate rename: skills and memory move to the longer
+      // name so the project dir matches ~/.slopagate.
+      slop_dir: `${process.env.PWD}/.slopagate`,
     };
     // User
     const configPath = path.join(os.homedir(), '.slopagate', 'config.json');
@@ -562,9 +564,14 @@ class Program {
     // Binary fallback: bundled plugins as assets. Extract each plugin dir to
     // the data dir (require() needs real files) and hand the harness a scan
     // dir list: user, project, then bundled — later wins on conflicts.
+    //
+    // The project entry derives from slop_dir, the same source the skills glob
+    // uses, so a custom project dir (slop_dir config, or SLOP_PROJECT_DIR) moves
+    // skills and plugins together. Slop_dir is already resolved by the time we
+    // get here, including the env override above.
     this.pluginDirs = [
       path.join(os.homedir(), '.slopagate', 'plugins'),
-      path.join(process.cwd(), '.slopagate', 'plugins')
+      path.join(this.config.get('slop_dir'), 'plugins')
     ];
     if (sea.isSea()) {
       try {
@@ -683,7 +690,7 @@ class Program {
 
     // MEMORY.md as injectable sub-prompt
     let memoryPaths = [
-      { path: path.join(this.config.get('slop_dir'), 'memory/MEMORY.md'), label: '.slop/memory' }
+      { path: path.join(this.config.get('slop_dir'), 'memory/MEMORY.md'), label: '.slopagate/memory' }
     ];
     let memoryLoaded = false;
     if (this.config.get('memory')) {
