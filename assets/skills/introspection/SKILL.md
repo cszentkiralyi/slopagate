@@ -13,6 +13,10 @@ source in `src/`, assets in `assets/`).
 
 - `configuration.md` — `~/.slopagate/config.json`, all config options, and tool output verbosity settings.
 - `session-history.md` — where session history lives, its format, and how to inspect it safely.
+- `scripts/analyze-session-searches.js` — run `node <skill_dir>/scripts/analyze-session-searches.js`
+  to summarize search behavior across all session logs (tools used, pattern shapes,
+  hot paths, per-session counts). Options: `--history-dir`, `--session <id>`, `--json`, `-n <N>`.
+  Streams JSONL, so it's safe on large histories — use it instead of reading logs by hand.
 - `authoring-skills.md` — how to create and edit skills (format, loader rules, where they load from, how to verify).
 - `authoring-plugins.md` — how to create plugins (PluginContext contract, tools/commands/hooks, storage, nudges vs. standing messages, the hidden/clientOnly/ephemeral flag axes).
 
