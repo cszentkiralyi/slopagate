@@ -22,7 +22,8 @@ const DEFAULT_THRESHOLD = 8;
 function activate(ctx) {
   // settings.* is this plugin's namespace (plugins.narrate.*); turning the
   // plugin off entirely is plugins.narrate.enabled, handled by the harness.
-  const threshold = ctx.settings.get('threshold') ?? DEFAULT_THRESHOLD;
+  // Read per-check so edits to plugins.narrate.threshold take effect
+  // immediately, without a /reload.
   let silentToolCalls = 0;
   let spokeThisIteration = false;
 
@@ -42,7 +43,7 @@ function activate(ctx) {
       silentToolCalls = 0;
       return;
     }
-    if (silentToolCalls >= threshold) {
+    if (silentToolCalls >= (ctx.settings.get('threshold') ?? DEFAULT_THRESHOLD)) {
       ctx.nudge(
         `You have made ${silentToolCalls} successful tool calls ` +
         `without sending the user any message. Briefly narrate what you ` +
