@@ -597,13 +597,21 @@ class Program {
       try {
         const pluginKeys = sea.getAssetKeys().filter(k => k.startsWith('plugins/'));
         if (pluginKeys.length > 0) {
-          const bundledDir = path.join(os.homedir(), '.slopagate', 'plugins-bundled');
+          // A private temp dir per process, removed on exit. It used to be
+          // ~/.slopagate/plugins-bundled, which was never cleared, so a plugin
+          // dropped from a newer build kept loading from the stale copy.
+          const bundledDir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'slop-bundled-'));
+          const root = path.join(bundledDir, 'plugins');
           for (const key of pluginKeys) {
             const dest = path.join(bundledDir, key);
             fsSync.mkdirSync(path.dirname(dest), { recursive: true });
             fsSync.writeFileSync(dest, sea.getAsset(key));
           }
-          this.pluginDirs.push(bundledDir);
+          this.pluginDirs.push(root);
+          process.on('exit', () => {
+            try { fsSync.rmSync(bundledDir, { recursive: true, force: true }); }
+            catch { /* a temp dir we can't remove is not worth failing over */ }
+          });
         }
       } catch (err) { /* no bundled plugins */ }
     }
