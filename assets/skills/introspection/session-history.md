@@ -17,6 +17,21 @@ To find a session's ID or its summary, read the index file first — not the tra
 - Written by `src/lib/session-manager.js` (`saveSession`); resume/select code in the
   same file and `src/lib/components/session-picker.js`.
 
+## Preferred tools — don't parse by hand
+
+Do NOT hand-roll `node -e` JSONL parsers or read transcripts linearly. Use the
+bundled scripts in this skill directory:
+
+- `scripts/read-session.js` — the default for any log question. `--index` to list
+  sessions; `<id>` with filters (`--role`, `--tool`, `--text`, `--pattern`,
+  `--since/--until`, `--hidden`, `--all`) and output modes (`--summary|--full|--json`,
+  `-n N`).
+- `scripts/analyze-session-searches.js` — aggregate stats on search behavior and
+  meta-sessions that inspect history.
+
+Both stream JSONL and are safe on multi-MB files. Only fall back to manual
+inspection for one-off structural questions the scripts don't cover.
+
 ## Size — read with care
 
 History files are very likely **larger than the entire context window**. Never
