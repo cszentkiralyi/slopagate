@@ -1,4 +1,5 @@
 const Tool = require('./tool.js');
+const Harness = require('../lib/harness.js');
 
 class ActivateSkillTool extends Tool {
   name = 'ActivateSkill';
@@ -50,7 +51,7 @@ class ActivateSkillTool extends Tool {
       return `Error: Skill "${args.name}" not found. Available skills: ${this.harness.skills.names.join(', ')}`;
     }
     tool.message({ state: 'done', summary: args.name });
-    return skill.content;
+    return Harness.expandSkillDir(skill);
   }
 }
 

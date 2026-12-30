@@ -841,6 +841,18 @@ class Harness {
   }
 
   /**
+   * Expand `{dir}` in a skill body to the skill's directory, so SKILL.md can
+   * reference sibling files (`{dir}/script.sh`) with a path the shell can use
+   * directly. A skill with no directory keeps the placeholder untouched rather
+   * than deleting it, so an unusable reference stays visible.
+   * @param {object} skill - Skill object with .content and optional .dir
+   */
+  static expandSkillDir(skill) {
+    if (!skill || !skill.content || !skill.dir) return skill ? skill.content : '';
+    return skill.content.replaceAll('{dir}', skill.dir);
+  }
+
+  /**
    * Resolve a skill's prompt, interpolating $ARGUMENTS placeholders or appending raw args.
    * @param {object} skill - Skill object with .content property
    * @param {string} [userArgs=''] - Raw argument string from slash command invocation
@@ -848,6 +860,7 @@ class Harness {
    */
   static resolveSkillPrompt(skill, userArgs) {
     if (!skill || !skill.content) return '';
+    skill = { ...skill, content: Harness.expandSkillDir(skill) };
     const args = (typeof userArgs === 'string') ? userArgs : String(userArgs || '');
     const hasPlaceholder = skill.content.includes('$ARGUMENTS');
 
