@@ -21,9 +21,13 @@ class Skills {
   
   addSkills(skillTexts) {
     if (!skillTexts) return;
-    for (let { text, dirName } of skillTexts) {
+    for (let { text, dirName, dir } of skillTexts) {
       let skill = Skills.parse(text, dirName);
       if (skill) {
+        // Directory the skill's files live in, so SKILL.md can reference
+        // sibling scripts (`{dir}/script.sh`). Null when the skill exists only
+        // as text — see the extraction note in program.js.
+        skill.dir = dir || null;
         this.#skills.set(skill.name, skill);
       }
     }
