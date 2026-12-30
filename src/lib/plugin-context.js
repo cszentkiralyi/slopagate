@@ -35,8 +35,8 @@ class PluginContext {
     this.#storage = storage;
     this.hooks = this.#makeScopedHooks();
     this.tools = this.#makeScopedTools();
-    this.commands = this.#makeScopedCommands();
     this.skills = this.#makeScopedSkills();
+    this.commands = this.#makeScopedCommands();
     this.ui = {
       /* Unprefixed on purpose: the output is drawn under the `/name` header
        * the harness opens for the invocation, so tagging every line with the
@@ -193,23 +193,22 @@ class PluginContext {
     };
   }
 
-  /* Provide skills to the model, the same way `<slop_dir>/skills/*/SKILL.md`
-   * does for a user: register them before the skills metadata is injected, and
-   * the agent sees them in the skill list and can ActivateSkill.
-   *
-   *   ctx.skills.register({
-   *     name: 'my-skill',              // matches NAME_RE, unique
-   *     description: 'when to use it', // shown in the injected metadata
-   *     text: '---\nname: ...\n---\nbody' // SKILL.md contents, or omit for a
-   *                                    // generated definition
-   *   })
-   *
-   * Pass `text` when the skill is a file you maintain (conventionally
-   * `<dir>/skills/<name>/SKILL.md`, which is also the default `dir`); omit it
-   * and give `body` when the plugin generates the definition. `dir` defaults to
-   * `<dir>/skills/<name>` and is what the dir placeholder expands to, so the
-   * skill can reference scripts it ships. Skills are removed on dispose and
-   * replayed across /reload. */
+  // Provide skills to the model, the same way `<slop_dir>/skills/*/SKILL.md`
+  // does for a user: register them before the skills metadata is injected, and
+  // the agent sees them in the skill list and can ActivateSkill.
+  //
+  //   ctx.skills.register({
+  //     name: 'my-skill',              // matches NAME_RE, unique
+  //     description: 'when to use it', // shown in the injected metadata
+  //     text: 'SKILL.md contents',     // or omit and pass `body` instead
+  //   })
+  //
+  // Pass `text` when the skill is a file you maintain (conventionally
+  // `<dir>/skills/<name>/SKILL.md`, which is also the default `dir`); omit it
+  // and give `body` when the plugin generates the definition. `dir` defaults to
+  // `<dir>/skills/<name>` and is what the dir placeholder expands to, so the
+  // skill can reference scripts it ships. Skills are removed on dispose and
+  // replayed across /reload.
   #makeScopedSkills() {
     return {
       register: ({ name, description, text = null, body = null, dir = null } = {}) => {

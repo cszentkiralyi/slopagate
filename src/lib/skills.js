@@ -35,7 +35,6 @@ class Skills {
         // as text — see the extraction note in program.js.
         skill.dir = dir || null;
         this.#skills.set(skill.name, skill);
-        this.#runtime.add(skill.name);
       }
     }
   }

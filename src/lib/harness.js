@@ -481,20 +481,25 @@ class Harness {
   }
   
   async reloadSkills() {
-    // Clear all existing skills
-    this.skills = new Skills();
-    
+    // Rebuild in place. The Skills instance is shared with the entry point and
+    // baked into the injected skills metadata, so replacing it here would leave
+    // every other holder pointing at a stale, empty collection.
+    this.skills.clearRebuildable();
+
     // Re-read user skills from disk
     let skillsFiles = fsSync.globSync(path.join(this.config.get('slop_dir'), 'skills', '*', 'SKILL.md'));
     if (skillsFiles.length > 0) {
       let skillEntries = skillsFiles.map(skillPath => ({
         text: fsSync.readFileSync(skillPath, 'utf-8'),
-        dirName: path.basename(path.dirname(skillPath))
+        dirName: path.basename(path.dirname(skillPath)),
+        dir: path.dirname(skillPath)
       }));
       this.skills.addSkills(skillEntries);
     }
-    
-    // Re-read SEA assets if bundled
+
+    // Re-read SEA assets if bundled. Note the skills have no on-disk directory
+    // here (the startup path extracts them to a temp dir), so a reloaded
+    // bundled skill resolves `{dir}` to nothing until that is shared.
     if (sea.isSea()) {
       try {
         let assetKeys = sea.getAssetKeys();
@@ -508,7 +513,7 @@ class Harness {
         }
       } catch (err) { /* no bundled skills */ }
     }
-    
+
     // Clear old skill commands and rebuild
     let oldSkillNames = this.skills.names;
     this.commands = this.commands.filter(c => !oldSkillNames.includes(c.name));
