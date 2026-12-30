@@ -188,6 +188,7 @@ class Harness {
     const textA = Array.isArray(normalized) ? normalized.join(' ') : String(normalized);
     const normalizedFields = Array.isArray(normalized) ? normalized : [String(normalized)];
     
+    const now = Date.now();
     const category = textA.length <= 200 ? 'trigram' : 'minhash';
     Logger.log(`[dedup] Checking ${toolName} call ${callId}, total previous calls: ${this.#dedupCalls.length}, text length: ${textA.length} (${category})`);
     

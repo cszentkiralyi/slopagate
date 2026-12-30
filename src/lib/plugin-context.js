@@ -37,7 +37,11 @@ class PluginContext {
     this.tools = this.#makeScopedTools();
     this.commands = this.#makeScopedCommands();
     this.ui = {
-      message: (content) => harness.emitCommandMessage(`[${plugin.name}] ${content}`),
+      /* Unprefixed on purpose: the output is drawn under the `/name` header
+       * the harness opens for the invocation, so tagging every line with the
+       * plugin name just repeats what's already on screen. Plugins that need
+       * attribution outside a command have ctx.log and ctx.message. */
+      message: (content) => harness.emitCommandMessage(content),
       /* Ask the user one of several things. Options are strings or
        * { label, value }; resolves to the picked value, or undefined if the
        * user cancelled or there's no interactive front end to ask (headless

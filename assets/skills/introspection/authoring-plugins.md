@@ -65,7 +65,7 @@ incomplete — fix `src/lib/plugin-context.js`, don't add a bundling workaround.
 | `ctx.settings.get(key, fallback)` | this plugin's setting, `plugins.<name>.<key>` |
 | `ctx.config.get(key)`, `ctx.config.keys()` | the whole config, by full dot path |
 | `ctx.harness` | the Harness instance |
-| `ctx.ui.message(content)` | console output, prefixed `[name]` |
+| `ctx.ui.message(content)` | console output under the invoking command's header |
 | `ctx.ui.choose(question, options)` | ask which one; `undefined` if nobody can answer |
 | `ctx.ui.confirm(question)` | yes/no as a boolean — `false` when headless or cancelled |
 | `ctx.log(text)` | append to the debug log, attributed to this plugin |

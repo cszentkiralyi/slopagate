@@ -73,10 +73,13 @@ function activate(ctx) {
   const restored = ctx.storage.get('todos');
   if (Array.isArray(restored)) todos = restored.map(i => String(i).trim()).filter(Boolean);
 
+  /* Did the model act on a nudge? Diagnostics only: this reports on nudges the
+   * model already saw, so it belongs in the debug log (as it did before the
+   * plugin migration, via Logger) and never on the user's screen. */
   function logNudgeResponse() {
     if (lastNudgeSnapshot === null) return;
     const acted = snapshot() !== lastNudgeSnapshot;
-    ctx.ui.message('nudge response: model ' + (acted ? 'acted on' : 'ignored') + ' ' + lastNudgeType + ' nudge (' + mutationCount + ' mutations since)');
+    ctx.log('nudge response: model ' + (acted ? 'acted on' : 'ignored') + ' ' + lastNudgeType + ' nudge (' + mutationCount + ' mutations since)');
     lastNudgeSnapshot = null;
   }
 

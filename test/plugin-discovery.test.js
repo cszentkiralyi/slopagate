@@ -424,6 +424,43 @@ test('a plugin tool gets the harness per call, on its ToolContext', () => {
     });
 });
 
+/* --- dedup: checkDedup runs on every tool call, so a tool whose normalize()
+ * returns a bare string (the base default, which is what a plugin tool falls
+ * back to) must not take the harness down with it. --- */
+test('checkDedup accepts a string normalize and stores an array form', () => {
+  const root = scratch();
+  writePlugin(root, 'duplicable', `
+    module.exports = {
+      activate(ctx) {
+        ctx.tools.register({
+          name: 'Dup', description: 'no normalize hook in the spec',
+          parameters: { type: 'object', properties: {} },
+          handler: () => 'ok'
+        });
+        return { dispose() {} };
+      }
+    };
+  `);
+  const { h, close } = loaderHarness();
+  h.setPluginDirs([root]);
+  h.loadPlugins();
+
+  const args = { file: 'a.md' };
+  assert.doesNotThrow(() => h.checkDedup('Dup', args, 'call_1'),
+    'a string normalize must not crash the caller');
+  assert.doesNotThrow(() => h.checkDedup('Dup', args, 'call_2'),
+    'and the history entry stays usable on the next call');
+
+  // Both shapes must coexist: a sibling tool that does return an array.
+  const Tool = require('../src/tools/tool.js');
+  const arrayTool = new Tool({ name: 'Arr', description: 'd', parameters: {} });
+  arrayTool.normalizeFor = () => ['a', 'b'];
+  h.toolbox.register(arrayTool, 'test');
+  assert.doesNotThrow(() => h.checkDedup('Arr', { x: 1 }, 'call_3'));
+  assert.doesNotThrow(() => h.checkDedup('Arr', { x: 2 }, 'call_4'));
+  close();
+});
+
 /* --- asking: the harness has exactly one way to prompt, injected by the
  * entry point. Everything a plugin does interactively is a wrapper over it. --- */
 
