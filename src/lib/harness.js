@@ -438,7 +438,6 @@ class Harness {
     });
    
     this.commands.push({ name: 'recap', handler: async () => this.recap() });
-    this.commands.push({ name: 'clear', handler: async () => this.clear(), silent: true });
     this.commands.push({ name: 'system-prompt', handler: async () => this.systemPromptCommand() });
     this.commands.push({
       name: 'config',
@@ -892,49 +891,6 @@ class Harness {
     };
     Events.on('turn:user', hideSpinner);
   }
-
-  /**
-   * Clear state — new session, reset dedup/token tracking, but keep agent and config intact.
-   */
-  async clear() {
-    // Abort any in-flight turn
-    if (this.#abortController) {
-      this.#abortController.abort();
-    }
-
-    // Persist current session to disk
-    await this.sessionManager.saveSession(this.session);
-
-    // Clean up temp dir for old session
-    await this.session.removeTempDir();
-
-    // Reset dedup tracking
-    this.#dedupCalls = [];
-
-    // Reset token counters
-    this.#inputTokens = 0;
-    this.#outputTokens = 0;
-
-    // Create new Session, passing existing promptDoc if available
-    const sessionProps = { config: this.config };
-    if (this.promptDoc) {
-      sessionProps.promptDoc = this.promptDoc;
-    }
-    this.session = new Session({
-      tools: this.toolbox.all(),
-      ...sessionProps
-    });
-
-    // Create new Context and assign to both activeContext and context
-    const newContext = new Context({ config: this.config });
-    this.#activeContext = newContext;
-    this.context = newContext;
-
-    // Emit program:clear event so interface can re-print banner
-    Events.emit('program:clear');
-  }
-  
- 
 
   /* Pull plugin-state records out of the loaded session transcript. State
    * records are clientOnly bookkeeping — removed from the live context

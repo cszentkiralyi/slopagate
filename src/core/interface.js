@@ -51,21 +51,7 @@ class Interface {
     this.#lower_panel.appendChild(this.#chat_input);
 
     this.#chat_input.focus();
-    
-    // Subscribe to program:clear event
-    Events.on('program:clear', () => {
-      // Clear screen and reset cursor position
-      process.stdout.write('\x1b[2J\x1b[H');
-      
-      // Re-print banner if it exists
-      if (this.banner) {
-        this.#chat_history.appendChild(new TUI.Text(this.banner));
-      }
 
-      // Show /clear as a command in chat history, in 'done' state
-      this.addMessage({ role: 'command', subject: '/clear', state: 'done' });
-    });
-    
     this.registerId(this.#terminal);
     this.registerId(this.#chat_history);
     this.registerId(this.#startup_messages);
