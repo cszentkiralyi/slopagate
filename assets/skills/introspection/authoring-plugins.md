@@ -68,6 +68,7 @@ incomplete — fix `src/lib/plugin-context.js`, don't add a bundling workaround.
 | `ctx.ui.message(content)` | console output, prefixed `[name]` |
 | `ctx.ui.choose(question, options)` | ask which one; `undefined` if nobody can answer |
 | `ctx.ui.confirm(question)` | yes/no as a boolean — `false` when headless or cancelled |
+| `ctx.log(text)` | append to the debug log, attributed to this plugin |
 | `ctx.nudge(text)` | ephemeral reminder (see below) |
 | `ctx.message(textOrMsg)` | standing context message (see below) |
 
@@ -90,6 +91,19 @@ forget it: its `ctx.storage` survives in the session.
 
 A plugin that wants a switch of its own reads `ctx.settings.get('disabled')`
 and declines to register, which costs the model nothing either way.
+
+### Logging
+
+`ctx.log(text)` writes one attributed line to the debug log. It is the plugin's
+only logging channel: the core `Logger` is not importable, and in a SEA build
+there is no module graph to reach it through. It never writes to the TUI —
+`ctx.ui.message` is the user-visible channel, `ctx.log` is for diagnostics a
+human reads after something goes wrong.
+
+Pass `ctx.log` into any helper module the plugin owns. A plugin may carry its own
+implementation files (`assets/plugins/memory/memory.js` is the memory IO layer,
+for instance); they count as plugin code, so they may use Node builtins and
+`require()` each other, but a core class has to come in as a parameter.
 
 ### Tools
 

@@ -53,6 +53,20 @@ class PluginContext {
   /* The plugin's name, for log/error attribution. */
   get name() { return this.#plugin.name; }
 
+  /* Diagnostic log, attributed to this plugin. The single Logger instance is
+   * core code and not importable from a plugin — in a SEA build there is no
+   * module graph to reach it through — so this is the plugin's channel into
+   * the debug log. Goes to the same file as everything else, never to the
+   * TUI. Nothing here may throw: logging must never take down a plugin. */
+  get log() {
+    const plugin = this.#plugin.name;
+    return (content) => {
+      try {
+        Logger.log(`plugin ${plugin}: ${content}`);
+      } catch { /* logging must never take down a plugin */ }
+    };
+  }
+
   /* This plugin's persisted key/value store (storage.get/set). Backed by
    * PluginState; values must survive JSON round-tripping and the store is
    * size-capped. The harness snapshots it into the session log on save and

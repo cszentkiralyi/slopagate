@@ -1,14 +1,27 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { Logger } = require('../util.js');
 
+/* This module is the plugin's own IO implementation, so it stays inside the
+ * plugin directory and uses only Node builtins. Logging comes in from the
+ * caller rather than from a core Logger — see ctx.log. */
 class Memory {
-  constructor(config) {
-    const slopDir = config.slopDir || config.session?.config?.get?.('slop_dir') || config.get('slop_dir');
-    this.slopDir = slopDir;
-    this.memoryDir = path.join(slopDir, 'memory');
+  /* `log` is ctx.log, injected because this module can't import the core
+   * Logger. `config` is the harness config handle: reads go through get(),
+   * so a plain { get } stands in for the whole thing. */
+  constructor({ log = () => {}, config = { get: () => undefined } } = {}) {
+    this.log = log;
+    this.config = config;
+    this.slopDir = config.get('slop_dir');
+    this.memoryDir = path.join(this.slopDir, 'memory');
     this.indexFile = path.join(this.memoryDir, 'MEMORY.md');
-    this.summaryTokenBudget = config.summaryTokenBudget || config.session?.config?.get?.('memory_summary_budget') || config.get('memory_summary_budget') || 500;
+    this.summaryTokenBudget = config.get('memory_summary_budget') || 500;
+  }
+
+  /* The one warn channel: ctx.log is info-level, and this module's
+   * stale/invalid-frontmatter notices are warnings. Prefix matches the
+   * core logger's [WARN] line. */
+  warn(content) {
+    this.log(`[WARN] ${content}`);
   }
 
   async init() {
@@ -20,7 +33,7 @@ class Memory {
         this.createIndex();
       }
     } catch (e) {
-      Logger.log(`Memory init failed: ${e.message}`);
+      this.log(`Memory init failed: ${e.message}`);
       return 'Error: tool use failed';
     }
   }
@@ -42,7 +55,7 @@ class Memory {
       const index = entries.join('\n') + (entries.length ? '\n' : '');
       fs.writeFileSync(this.indexFile, index);
     } catch (e) {
-      Logger.log(`createIndex failed: ${e.message}`);
+      this.log(`createIndex failed: ${e.message}`);
       return 'Error: tool use failed';
     }
   }
@@ -85,7 +98,7 @@ class Memory {
 
   list() {
     try {
-      Logger.log(`Listing memory entries`);
+      this.log(`Listing memory entries`);
       if (!fs.existsSync(this.memoryDir)) return [];
       this.createIndex();
       const entries = fs.readdirSync(this.memoryDir)
@@ -98,41 +111,41 @@ class Memory {
           const lastUpdated = metadata.lastUpdated;
 
           if (lastUpdated && !this.validateLastUpdated(lastUpdated)) {
-            Logger.warn(`Memory file "${f}" has invalid lastUpdated date: ${lastUpdated}`);
+            this.warn(`Memory file "${f}" has invalid lastUpdated date: ${lastUpdated}`);
           }
           if (this.isStale(lastUpdated)) {
-            Logger.warn(`Memory file "${f}" is stale (last updated: ${lastUpdated || 'never'})`);
+            this.warn(`Memory file "${f}" is stale (last updated: ${lastUpdated || 'never'})`);
           }
 
           return { file: f, summary, lastUpdated, type: metadata.type || null };
         });
       return entries;
     } catch (e) {
-      Logger.log(`list failed: ${e.message}`);
+      this.log(`list failed: ${e.message}`);
       return 'Error: tool use failed';
     }
   }
 
   read(file) {
     try {
-      Logger.log(`Reading memory file: ${file}`);
+      this.log(`Reading memory file: ${file}`);
       const filePath = path.join(this.memoryDir, file);
       if (!fs.existsSync(filePath)) return null;
       const content = fs.readFileSync(filePath, 'utf8');
       const { content: body, hasFrontmatter } = this.parseFrontmatter(content);
       if (!hasFrontmatter) {
-        Logger.warn(`Memory file "${file}" is missing frontmatter — consider adding lastUpdated and summary fields`);
+        this.warn(`Memory file "${file}" is missing frontmatter — consider adding lastUpdated and summary fields`);
       }
       return body;
     } catch (e) {
-      Logger.log(`read failed: ${e.message}`);
+      this.log(`read failed: ${e.message}`);
       return 'Error: tool use failed';
     }
   }
 
   write(file, content, type, summary) {
     try {
-      Logger.log(`Writing memory file: ${file}`);
+      this.log(`Writing memory file: ${file}`);
       if (!content || !content.trim()) {
         throw new Error('Empty content');
       }
@@ -149,27 +162,27 @@ class Memory {
       fs.writeFileSync(filePath, frontmatter + content);
       this.createIndex();
     } catch (e) {
-      Logger.log(`write failed: ${e.message}`);
+      this.log(`write failed: ${e.message}`);
       return 'Error: tool use failed';
     }
   }
 
   delete(file) {
     try {
-      Logger.log(`Deleting memory file: ${file}`);
+      this.log(`Deleting memory file: ${file}`);
       const filePath = path.join(this.memoryDir, file);
       if (!fs.existsSync(filePath)) throw new Error('File not found');
       fs.unlinkSync(filePath);
       this.createIndex();
     } catch (e) {
-      Logger.log(`delete failed: ${e.message}`);
+      this.log(`delete failed: ${e.message}`);
       return 'Error: tool use failed';
     }
   }
 
   search(query) {
     try {
-      Logger.log(`Searching memory for: ${query}`);
+      this.log(`Searching memory for: ${query}`);
       const q = query.toLowerCase();
       const entries = this.list();
       if (entries === 'Error: tool use failed') return entries;
@@ -178,7 +191,7 @@ class Memory {
         return content.toLowerCase().includes(q);
       });
     } catch (e) {
-      Logger.log(`search failed: ${e.message}`);
+      this.log(`search failed: ${e.message}`);
       return 'Error: tool use failed';
     }
   }

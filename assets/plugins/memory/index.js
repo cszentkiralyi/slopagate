@@ -31,11 +31,13 @@ function activate(ctx) {
 
   /* The store for this project's memory directory. Lazy: the module is only
    * loaded when the plugin is enabled, and the instance is per call so a
-   * long-lived session always sees the live config. */
+   * long-lived session always sees the live config. The module is this
+   * plugin's own file, and it takes ctx.log rather than importing a Logger —
+   * core logging isn't reachable from a plugin. */
   let Memory = null;
   function memoryStore() {
-    Memory = Memory || require('../../../src/lib/memory.js');
-    return new Memory(ctx.config);
+    Memory = Memory || require('./memory.js');
+    return new Memory({ config: ctx.config, log: ctx.log });
   }
 
   /* Format entries the same way the core tool did. */

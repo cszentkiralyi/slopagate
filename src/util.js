@@ -69,6 +69,19 @@ class SimpleLogger {
 };
 const Logger = _SeaLogger || new SimpleLogger('debug.log');
 
+/* Swap the log sink in place, so a caller can collect log lines without
+ * touching the singleton's identity. Always restores the previous sink. */
+function withLogCapture(fn) {
+  const original = Logger.log;
+  const lines = [];
+  Logger.log = (x) => lines.push(typeof x === 'string' ? x : JSON.stringify(x));
+  try {
+    return fn(lines);
+  } finally {
+    Logger.log = original;
+  }
+}
+
 function formatMs(ms) {
   const s = Math.floor(ms / 1000);
   const m = Math.floor(s / 60);
@@ -207,4 +220,4 @@ function truncateBody(text, maxLines = 5, maxLineLen = 72) {
 // module) to avoid a circular require between context.js and the layer.
 const chatScoreCacheSymbol = Symbol.for('slopagate.chat_score.scores');
 
-module.exports = { ID, lerp, louse, Logger, formatMs, formatRelativeDate, formatDate, isRecent, truncate, truncateBody, formatBodyGlyph, formatTurnEnd, chatScoreCacheSymbol };
+module.exports = { ID, lerp, louse, Logger, withLogCapture, formatMs, formatRelativeDate, formatDate, isRecent, truncate, truncateBody, formatBodyGlyph, formatTurnEnd, chatScoreCacheSymbol };

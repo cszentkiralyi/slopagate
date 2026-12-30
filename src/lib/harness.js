@@ -68,8 +68,7 @@ class Harness {
     path.join(process.env.HOME || '', '.slopagate', 'plugins'),
     path.join(process.cwd(), '.slopagate', 'plugins')
   ];
-  // Commands registered by core, before any plugin added one.
-  #coreCommandCount = 0;
+
   // The caller's "ask the user to pick one of these" function, injected by the
   // entry point (setInteraction). The harness never constructs a picker or
   // knows a TUI exists — it just holds a way to ask and a way to tell when it
@@ -411,9 +410,7 @@ class Harness {
     });
 
     // Build commands from skills. Commands are copied in from the module
-    // array, so buildCommands() appends; keep the count so unloadPlugins()
-    // can drop back to it and remove what plugins registered.
-    this.#coreCommandCount = this.commands.length;
+    // array, so buildCommands() appends.
     this.buildCommands();
     
     this.session.ensureTempDir().then(_ => {

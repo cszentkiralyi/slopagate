@@ -55,6 +55,7 @@ Every plugin constructor receives a `PluginContext` instance that exposes callba
   - `ui.message(m)`: show the user a message string `m`
   - `ui.choose(m, os)`: with the message `m`, make the user choose one `o : { value, label }` out of the array `os`; resolves to `undefined` if nobody can be asked (piped stdin, `--print`)
   - `ui.confirm(m)`: yes/no-only version of `choose`; `false` when headless or cancelled
+- `log(m)`: one attributed line to the debug log. Plugins can't import the core `Logger`, so this is their channel into it; pass it to any helper module the plugin owns
 
 Asking is implemented once, on the harness, and injected: the entry point
 hands `Harness` a `setInteraction({ choose, available })` and the harness

@@ -489,6 +489,44 @@ test('choose returns the picked option, and undefined when nothing is asked', as
   close();
 });
 
+/* Plugins can't import the core Logger, so ctx.log is their only way into the
+ * debug log — which means the plugin's own modules get it passed in. Both
+ * halves are asserted: the wrapper attributes, and a module reached through
+ * the memory plugin actually logs through the caller's function. */
+test('ctx.log attributes to the plugin, and plugin modules log through it', () => {
+  const { h, close } = loaderHarness();
+  const { PluginContext } = require('../src/lib/plugin-context.js');
+  const ctx = new PluginContext({
+    plugin: { name: 'demo' }, harness: h, toolbox: new Toolbox(null, []),
+    commands: [], config: new Config({}), storage: new PluginState('demo-log')
+  });
+
+  const dir = scratch();
+  const lines = [];
+  const { withLogCapture } = require('../src/util.js');
+
+  let attributed = null;
+  withLogCapture((lines) => {
+    ctx.log('did the thing');
+    attributed = lines[0];
+  });
+  assert.match(attributed, /^plugin demo: did the thing$/, 'attributed to the plugin');
+
+  // The memory plugin owns its IO module; it must not reach for a core Logger.
+  const Memory = require('../assets/plugins/memory/memory.js');
+  const m = new Memory({
+    config: new Config({ slop_dir: dir }),
+    log: (x) => lines.push(x)
+  });
+  m.init(); // the tool calls this before any write; it creates the dir
+  m.write('note.md', 'hello');
+  assert.ok(fs.existsSync(path.join(dir, 'memory', 'note.md')), 'wrote through the config handle');
+  assert.ok(lines.some((l) => /Writing memory file: note\.md/.test(l)),
+    'the module logs through the injected function, not a Logger');
+
+  close();
+});
+
 test('the bundled assets/plugins tree discovers the built-in plugins', () => {
   const bundled = path.join(__dirname, '..', 'assets', 'plugins');
   const { entries, warnings } = scan([bundled]);
