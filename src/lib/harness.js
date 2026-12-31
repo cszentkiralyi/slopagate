@@ -34,6 +34,33 @@ const PluginManager = require('./plugin-manager.js');
 const PluginState = require('./plugin-state.js');
 const { PluginContext } = require('./plugin-context.js');
 
+/* Load a plugin's entry module and return its exports.
+ *
+ * Compiled by hand into a fresh Module rather than handed to require(),
+ * because in a SEA embedder require() is a stub: it resolves nothing and
+ * hands back {} — no cache, no resolve, and require('./x.js') dies with
+ * "No such built-in module: ./x.js". (With useVfs the same call "succeeds"
+ * but still returns {}.) So every bundled plugin failed to load in the binary
+ * while the same plugins worked fine from source and from ~/.slopagate.
+ *
+ * A fresh module per load is what we want anyway: after /reload the previous
+ * copy must not come back with its stale activate(), so there is no cache to
+ * invalidate here.
+ *
+ * Requires inside the plugin body only work for real Node builtins — the
+ * stub require is what the compiled wrapper gets. The bundled plugins
+ * (bug/todo/narrate/memory) only use builtins, so that is fine today; a
+ * plugin that requires a sibling file needs its own loading strategy. */
+const Module = require('node:module');
+
+function loadPluginMain(file) {
+  const mod = new Module(file);
+  mod.filename = file;
+  mod.paths = Module._nodeModulePaths(path.dirname(file));
+  mod._compile(fs.readFileSync(file, 'utf8'), file);
+  return mod.exports;
+}
+
 class Harness {
   static TOOL_TIMEOUT = 15 * 1000;
 
@@ -986,12 +1013,13 @@ class Harness {
       });
       // Plugins receive the PluginContext (plus their config sub-object in
       // Phase 6) — nothing else.
+      //
+      // Loaded via loadPluginMain, not require(): in a SEA embedder require()
+      // is a stub, so it hands back {} instead of the plugin (see
+      // loadPluginMain for the exact failure).
       let mod;
       try {
-        // Drop any cached copy first: after a reload the old module is still
-        // in the cache, and require() would hand back its stale activate().
-        delete require.cache[require.resolve(entry.main)];
-        mod = require(entry.main);
+        mod = loadPluginMain(entry.main);
       } catch (err) {
         Logger.log(`plugin ${entry.name} failed to load: ${err.message}`);
         this.emitCommandMessage(`plugin "${entry.name}" failed to load`);

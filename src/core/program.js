@@ -580,7 +580,10 @@ class Program {
           let skillEntries = skillKeys.map(k => {
             const dest = path.join(bundledDir, k);
             fsSync.mkdirSync(path.dirname(dest), { recursive: true });
-            fsSync.writeFileSync(dest, sea.getAsset(k));
+            // Buffer.from, not the raw asset: getAsset() hands back an
+            // ArrayBuffer, and writeFileSync writes 0 bytes for a value that
+            // is neither a string nor a Buffer/TypedArray.
+            fsSync.writeFileSync(dest, Buffer.from(sea.getAsset(k)));
             return {
               text: sea.getAsset(k, 'utf-8'),
               dirName: k.split('/')[1],
@@ -615,12 +618,19 @@ class Program {
           // A private temp dir per process, removed on exit. It used to be
           // ~/.slopagate/plugins-bundled, which was never cleared, so a plugin
           // dropped from a newer build kept loading from the stale copy.
+          //
+          // It has to be a real temp dir rather than the `useVfs` mount under
+          // __dirname: the VFS is a separate filesystem, so linking or
+          // copying a plugin out of it fails with EXDEV. Plugins are executed,
+          // not just read, so they need real files.
           const bundledDir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'slop-bundled-'));
           const root = path.join(bundledDir, 'plugins');
           for (const key of pluginKeys) {
             const dest = path.join(bundledDir, key);
             fsSync.mkdirSync(path.dirname(dest), { recursive: true });
-            fsSync.writeFileSync(dest, sea.getAsset(key));
+            // Buffer.from, not the raw asset: getAsset() returns an ArrayBuffer
+            // and writeFileSync would write 0 bytes for it.
+            fsSync.writeFileSync(dest, Buffer.from(sea.getAsset(key)));
           }
           this.pluginDirs.push(root);
           process.on('exit', () => {
